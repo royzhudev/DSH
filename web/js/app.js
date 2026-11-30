@@ -758,7 +758,7 @@ async function renderCreate() {
   }
   const target = 15;
   const durations = [5, 15, 30, 45, 60, 90, 120];
-  const segmentOptions = [...new Set([1, 3, 4, 5, 6, Number(settings.script.maxSegments) || 6])].sort(
+  const segmentOptions = [...new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, Number(settings.script.maxSegments) || 6])].sort(
     (a, b) => a - b,
   );
   const videoGenReady = settings.videoGen.provider === "http";

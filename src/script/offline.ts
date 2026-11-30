@@ -25,9 +25,15 @@ export class OfflineScriptProvider implements ScriptProvider {
       `真正打动人的，往往是那些容易被忽略的细节。`,
       `想看懂${topic}，不妨从光线、声音和人的表情开始观察。`,
       `关于${topic}，你最先想到的是什么？评论区聊聊。`,
+      `如果把镜头拉远一点，${topic}里的故事会呈现出另一种节奏。`,
+      `每一个看似普通的瞬间，都藏着值得被记录的细节。`,
+      `当音乐响起，画面里的人和物开始有了自己的呼吸。`,
+      `我们总在寻找答案，但真正动人的往往是过程本身。`,
+      `故事讲到这里，${topic}留给你的，又是什么？`,
     ];
 
-    const count = Math.max(1, Math.min(5, request.maxSegments));
+    // 创作页支持 1–10 个分镜；离线模板至少能完整覆盖到 10 段。
+    const count = Math.max(1, Math.min(10, request.maxSegments));
     const cast = request.cast ?? [];
     const dialogue = request.dialogue === true;
     const speakers = cast.filter((item) => item.kind === "character").map((item) => item.name);
