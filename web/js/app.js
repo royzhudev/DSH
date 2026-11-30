@@ -2988,13 +2988,14 @@ async function renderSettings() {
             <div class="field" id="videogen-model-readonly-wrap" ${videoModelOptions.length ? "hidden" : ""}>
               <label>模型（自动）</label><input class="input" id="videogen-auto-model" readonly />
             </div>
-            <div class="field"><label>接口地址（自动）</label><input class="input" id="videogen-auto-base-url" readonly /></div>
-            <div class="field"><label>接口协议（自动）</label><input class="input" id="videogen-auto-protocol" readonly /></div>
+            <div class="field"><label for="videogen-auto-base-url">接口地址 <span class="optional">可手动改</span></label><input class="input" id="videogen-auto-base-url" placeholder="https://api.example.com" /></div>
+            <div class="field"><label for="videogen-auto-protocol">接口协议 <span class="optional">可手动改</span></label><input class="input" id="videogen-auto-protocol" list="videogen-protocol-list" placeholder="auto / dashscope / generic / seedance / airongce" /><datalist id="videogen-protocol-list"><option value="auto"></option><option value="dashscope"></option><option value="generic"></option><option value="seedance"></option><option value="airongce"></option></datalist></div>
             <div class="field"><label>提交路径（自动）</label><input class="input" id="videogen-auto-submit-path" readonly /></div>
             <div class="field"><label>查询路径（自动）</label><input class="input" id="videogen-auto-poll-path" readonly /></div>
             <div class="field"><label>轮询 / 超时（自动）</label><input class="input" id="videogen-auto-timing" readonly /></div>
           </div>
           <span class="hint" id="videogen-auto-result-hint"></span>
+          <span class="hint">接口地址和接口协议可以直接修改；保存后生效。修改地址时请保留 <code>https://</code>，协议需为 auto / dashscope / generic / seedance / airongce 之一。</span>
           <div class="field" id="videogen-public-base-wrap" ${activeVideoChannel?.referenceImagesSupported === false ? "" : "hidden"}>
             <label for="videogen-public-base-url">公网素材地址 <span class="optional">通常不用填</span></label>
             <input class="input" id="videogen-public-base-url" value="${attr(s.videoGen.publicBaseUrl ?? "")}" placeholder="https://video.example.com" />
@@ -3491,15 +3492,17 @@ function collectSettings() {
   const ttsKey = secret("tts-api-key");
   if (ttsKey !== undefined) tts.apiKey = ttsKey;
 
+  const autoVideoFields = document.getElementById("videogen-auto-fields");
+  const useAutoVideoFields = Boolean(autoVideoFields && !autoVideoFields.hidden);
   const videoGen = {
     channel: value("videogen-channel"),
     provider: value("videogen-provider"),
     model: value("videogen-model").trim(),
     editModel: value("videogen-edit-model").trim() || "wan2.7-videoedit",
-    baseUrl: value("videogen-base-url").trim(),
+    baseUrl: (useAutoVideoFields ? value("videogen-auto-base-url") : value("videogen-base-url")).trim(),
     submitPath: value("videogen-submit-path").trim(),
     pollPath: value("videogen-poll-path").trim(),
-    protocol: value("videogen-protocol"),
+    protocol: useAutoVideoFields ? value("videogen-auto-protocol").trim() : value("videogen-protocol"),
     pollIntervalMs: number("videogen-poll-interval"),
     timeoutMs: number("videogen-timeout"),
     clipDurationSec: number("videogen-clip-duration"),

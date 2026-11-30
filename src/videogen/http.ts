@@ -348,6 +348,15 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         : null;
   }
 
+  private isAirongceEndpoint(): boolean {
+    try {
+      const host = new URL(this.baseUrl).hostname.toLowerCase();
+      return host === "one.airongce.com" || host === "175.6.32.68";
+    } catch {
+      return false;
+    }
+  }
+
   /** 接口协议：显式配置优先，auto 时按模型/服务地址判断（DashScope 用异步任务接口）。 */
   private protocol(): "dashscope" | "seedance" | "airongce" | "generic" {
     const configured = this.settings.protocol;
@@ -356,7 +365,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     if (configured === "dashscope") return "dashscope";
     // 默认地址就是 AIRONGCE 网关时按它的扁平协议发送；旧配置只填 Key 也能跑。
     // 必须在模型名判断之前，否则 seedance2.0-* 会被误当成 One API Lumi。
-    if (configured === "auto" && /(^https?:\/\/)?175\.6\.32\.68:8081/.test(this.baseUrl)) {
+    if (configured === "auto" && this.isAirongceEndpoint()) {
       return "airongce";
     }
     if (configured === "auto" && /seedance/i.test(this.settings.model)) {

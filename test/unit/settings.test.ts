@@ -192,6 +192,54 @@ test("SettingsStore 选中 AIRONGCE 渠道后只填 API Key，模型可切换并
   assert.equal(reloaded.videoGen.baseUrl, AIRONGCE_VIDEO_BASE_URL);
 });
 
+test("SettingsStore 允许在 AIRONGCE 渠道手动覆盖接口地址和协议，并在重启后保留", async () => {
+  const dir = await makeTempDir();
+  const { config, store } = await makeStore(dir);
+  await store.update({
+    videoGen: {
+      channel: "airongce-seedance",
+      apiKey: "sk-airongce",
+      baseUrl: "https://gateway.example.com/",
+      protocol: "generic",
+    },
+  });
+  assert.equal(config.videoGen.channel, "airongce-seedance");
+  assert.equal(config.videoGen.baseUrl, "https://gateway.example.com");
+  assert.equal(config.videoGen.protocol, "generic");
+  assert.equal(config.videoGen.model, "seedance2.0-mini");
+
+  const reloaded = loadConfig({ cwd: dir, env: {}, settingsPath: config.settingsFile });
+  assert.equal(reloaded.videoGen.channel, "airongce-seedance");
+  assert.equal(reloaded.videoGen.baseUrl, "https://gateway.example.com");
+  assert.equal(reloaded.videoGen.protocol, "generic");
+});
+
+test("loadConfig 把旧 AIRONGCE HTTP 网关迁移到 HTTPS 并保留 API Key", async () => {
+  const dir = await makeTempDir();
+  await fs.mkdir(path.join(dir, "data"), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "data", "settings.json"),
+    JSON.stringify({
+      videoGen: {
+        channel: "airongce-seedance",
+        provider: "http",
+        protocol: "auto",
+        baseUrl: "http://175.6.32.68:8081",
+        model: "seedance2.0-mini",
+        apiKey: "sk-old-airongce",
+        submitPath: "/v1/videos",
+        pollPath: "/v1/videos/{id}",
+      },
+    }),
+    "utf8",
+  );
+  const config = loadConfig({ cwd: dir, env: {}, settingsPath: path.join(dir, "data", "settings.json") });
+  assert.equal(config.videoGen.channel, "airongce-seedance");
+  assert.equal(config.videoGen.baseUrl, "https://one.airongce.com");
+  assert.equal(config.videoGen.protocol, "airongce");
+  assert.equal(config.videoGen.apiKey, "sk-old-airongce");
+});
+
 test("SettingsStore 保存公网素材地址时生成随机令牌，清除地址时一并清除", async () => {
   const dir = await makeTempDir();
   const { config, store } = await makeStore(dir);

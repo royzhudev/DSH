@@ -172,6 +172,8 @@ function applyVideoGenChannel(
   target: Record<string, unknown>,
   channel: VideoGenChannel,
   requestedModel?: string,
+  requestedBaseUrl?: string,
+  requestedProtocol?: string,
 ): void {
   target.channel = channel;
   if (channel === "none") {
@@ -180,12 +182,22 @@ function applyVideoGenChannel(
   }
   const fields = videoGenChannelFields(channel);
   if (fields) Object.assign(target, fields);
+  // 自动生成的地址/协议允许手动覆盖；只有请求显式带了值才覆盖，否则保留渠道预置。
+  if (requestedBaseUrl) target.baseUrl = requestedBaseUrl;
+  if (requestedProtocol) target.protocol = requestedProtocol;
   // 同一渠道可选多个模型时，保留用户在下拉框里选的那个；非法值回退渠道默认模型。
   const models = videoGenChannelOption(channel)?.models;
   if (models && typeof requestedModel === "string") {
     const selected = models.find((model) => model.id === requestedModel.trim());
     if (selected) target.model = selected.id;
   }
+}
+
+/** 只读取本次请求真正提交的字段，避免把旧设置里的值当成手动覆盖。 */
+function requestedVideoGenField(patch: unknown, key: "baseUrl" | "protocol"): string | undefined {
+  if (!isRecord(patch) || !isRecord(patch.videoGen)) return undefined;
+  const value = patch.videoGen[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function toConfigError(error: unknown): AppError {
@@ -274,11 +286,21 @@ export class SettingsStore {
         isRecord(merged.videoGen) && typeof merged.videoGen.model === "string"
           ? merged.videoGen.model
           : undefined;
-      applyVideoGenChannel(merged.videoGen!, requestedChannel, requestedModel);
+      const requestedBaseUrl = requestedVideoGenField(patch, "baseUrl");
+      const requestedProtocol = requestedVideoGenField(patch, "protocol");
+      applyVideoGenChannel(
+        merged.videoGen!,
+        requestedChannel,
+        requestedModel,
+        requestedBaseUrl,
+        requestedProtocol,
+      );
       applyVideoGenChannel(
         current.videoGen as Record<string, unknown>,
         requestedChannel,
         requestedModel,
+        requestedBaseUrl,
+        requestedProtocol,
       );
     }
     // 公网素材地址用于把本地角色图映射成平台可访问的只读 URL；令牌只生成一次，

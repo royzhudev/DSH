@@ -225,7 +225,7 @@ test(
           channel: string;
           label: string;
           models?: Array<{ id: string; label: string }>;
-          fields?: { model: string; protocol: string };
+          fields?: { model: string; protocol: string; baseUrl: string };
         }>;
         imageGen: { model: string; baseUrl: string; provider: string };
         imageGenModels: Array<{ id: string; label: string; supportsNegativePrompt: boolean }>;
@@ -255,6 +255,7 @@ test(
     );
     assert.equal(airongceChannel?.fields?.model, "seedance2.0-mini");
     assert.equal(airongceChannel?.fields?.protocol, "airongce");
+    assert.equal(airongceChannel?.fields?.baseUrl, "https://one.airongce.com");
     assert.equal(airongceChannel?.models?.length, 4);
 
     const putResponse = await jsonRequest(request, `${app.url}/api/settings`, {
