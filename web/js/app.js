@@ -757,7 +757,7 @@ async function renderCreate() {
     state.castIds = state.castIds.filter((id) => known.has(id));
   }
   const target = 15;
-  const durations = [15, 30, 45, 60, 90, 120];
+  const durations = [5, 15, 30, 45, 60, 90, 120];
   const segmentOptions = [...new Set([1, 3, 4, 5, 6, Number(settings.script.maxSegments) || 6])].sort(
     (a, b) => a - b,
   );
