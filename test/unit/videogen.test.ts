@@ -1324,6 +1324,21 @@ test("HTTP 视频：One API Lumi Seedance 拒绝本地 data URL 参考图", asyn
   );
 });
 
+test("HTTP 视频：auto 协议识别 AIRONGCE 新旧地址", async () => {
+  const dir = await makeTempDir();
+  const base = makeTestConfig(dir).videoGen;
+  const protocolOf = (baseUrl: string) =>
+    (
+      new HttpVideoGenProvider(
+        { ...base, protocol: "auto", baseUrl, model: "seedance2.5" },
+        silentLogger,
+      ) as unknown as { protocol: () => string }
+    ).protocol();
+  assert.equal(protocolOf("https://one.airongce.com"), "airongce");
+  assert.equal(protocolOf("https://one.airongce.com/"), "airongce");
+  assert.equal(protocolOf("http://175.6.32.68:8081"), "airongce");
+});
+
 test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下载", async () => {
   const dir = await makeTempDir();
   const clip = path.join(dir, "airongce-clip.mp4");

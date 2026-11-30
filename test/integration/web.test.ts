@@ -201,6 +201,9 @@ test(
     assert.match(scriptText, /videogen-test-task/);
     assert.match(scriptText, /videogen-channel/);
     assert.match(scriptText, /videogen-auto-fields/);
+    assert.match(scriptText, /id="videogen-auto-base-url"/);
+    assert.match(scriptText, /id="videogen-auto-protocol"/);
+    assert.doesNotMatch(scriptText, /id="videogen-auto-base-url"[^>]*readonly/);
     assert.match(scriptText, /videogen-channel-model/);
     assert.match(scriptText, /videogen-model-select-wrap/);
     assert.match(scriptText, /videogen-public-base-url/);
@@ -328,6 +331,25 @@ test(
     assert.equal(channelSettings.settings.videoGen.model, "doubao-seedance-2-5-260628");
     assert.equal(channelSettings.settings.videoGen.protocol, "seedance");
     assert.equal(channelSettings.settings.videoGen.submitPath, "/api/v3/contents/generations/tasks");
+
+    // 预设渠道允许只覆盖接口地址/协议，其余参数仍按渠道自动生成。
+    const overridePut = await jsonRequest(request, `${app.url}/api/settings`, {
+      videoGen: {
+        channel: "airongce-seedance",
+        baseUrl: "https://gateway.example.com/airongce",
+        protocol: "generic",
+      },
+    }, "PUT");
+    assert.equal(overridePut.status, 200, await overridePut.clone().text());
+    const overrideSettings = (await overridePut.json()) as {
+      settings: {
+        videoGen: { channel: string; baseUrl: string; protocol: string; submitPath: string };
+      };
+    };
+    assert.equal(overrideSettings.settings.videoGen.channel, "airongce-seedance");
+    assert.equal(overrideSettings.settings.videoGen.baseUrl, "https://gateway.example.com/airongce");
+    assert.equal(overrideSettings.settings.videoGen.protocol, "generic");
+    assert.equal(overrideSettings.settings.videoGen.submitPath, "/v1/videos");
 
     const videoGenPut = await jsonRequest(request, `${app.url}/api/settings`, {
       videoGen: {
