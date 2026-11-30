@@ -167,11 +167,32 @@ function requestedVideoGenChannel(patch: Record<string, unknown>): VideoGenChann
     : undefined;
 }
 
+interface RequestedVideoGenOverrides {
+  baseUrl?: string;
+  protocol?: string;
+}
+
+/** 用户在下拉框旁手动改写的地址/协议；只从本次请求读取，不从旧配置回填。 */
+function requestedVideoGenOverrides(patch: Record<string, unknown>): RequestedVideoGenOverrides {
+  const videoGen = patch.videoGen;
+  if (!isRecord(videoGen)) return {};
+  const baseUrl =
+    typeof videoGen.baseUrl === "string" && videoGen.baseUrl.trim()
+      ? videoGen.baseUrl.trim()
+      : undefined;
+  const protocol =
+    typeof videoGen.protocol === "string" && videoGen.protocol.trim()
+      ? videoGen.protocol.trim()
+      : undefined;
+  return { baseUrl, protocol };
+}
+
 /** 把渠道的预置参数写进保存对象；API Key 与其他用户可调开关不受影响。 */
 function applyVideoGenChannel(
   target: Record<string, unknown>,
   channel: VideoGenChannel,
   requestedModel?: string,
+  overrides: RequestedVideoGenOverrides = {},
 ): void {
   target.channel = channel;
   if (channel === "none") {
@@ -180,6 +201,9 @@ function applyVideoGenChannel(
   }
   const fields = videoGenChannelFields(channel);
   if (fields) Object.assign(target, fields);
+  // 预设渠道仍允许手动覆盖接口地址/协议（例如 AIRONGCE 换了 HTTPS 网关）。
+  if (overrides.baseUrl) target.baseUrl = overrides.baseUrl;
+  if (overrides.protocol) target.protocol = overrides.protocol;
   // 同一渠道可选多个模型时，保留用户在下拉框里选的那个；非法值回退渠道默认模型。
   const models = videoGenChannelOption(channel)?.models;
   if (models && typeof requestedModel === "string") {
@@ -274,11 +298,13 @@ export class SettingsStore {
         isRecord(merged.videoGen) && typeof merged.videoGen.model === "string"
           ? merged.videoGen.model
           : undefined;
-      applyVideoGenChannel(merged.videoGen!, requestedChannel, requestedModel);
+      const overrides = requestedVideoGenOverrides(patch);
+      applyVideoGenChannel(merged.videoGen!, requestedChannel, requestedModel, overrides);
       applyVideoGenChannel(
         current.videoGen as Record<string, unknown>,
         requestedChannel,
         requestedModel,
+        overrides,
       );
     }
     // 公网素材地址用于把本地角色图映射成平台可访问的只读 URL；令牌只生成一次，

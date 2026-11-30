@@ -247,6 +247,50 @@ test("loadConfig 默认画面渠道是阿里百炼 wan3.0-video", async () => {
   assert.equal(config.videoGen.protocol, "auto");
 });
 
+test("loadConfig 把旧版 AIRONGCE HTTP 地址迁到 HTTPS，并识别新域名", async () => {
+  const dir = await makeTempDir();
+  await fs.mkdir(path.join(dir, "data"), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "data", "settings.json"),
+    JSON.stringify({
+      videoGen: {
+        channel: "airongce-seedance",
+        provider: "http",
+        protocol: "airongce",
+        baseUrl: "http://175.6.32.68:8081",
+        model: "seedance2.0-mini",
+        submitPath: "/v1/videos",
+        pollPath: "/v1/videos/{id}",
+        apiKey: "sk-airongce",
+      },
+    }),
+    "utf8",
+  );
+  const config = loadConfig({ cwd: dir, env: {} });
+  assert.equal(config.videoGen.channel, "airongce-seedance");
+  assert.equal(config.videoGen.baseUrl, "https://one.airongce.com");
+
+  // 只填新域名和模型（没有显式 channel）时也要能推断为 AIRONGCE 渠道。
+  await fs.writeFile(
+    path.join(dir, "data", "settings.json"),
+    JSON.stringify({
+      videoGen: {
+        provider: "http",
+        protocol: "auto",
+        baseUrl: "https://one.airongce.com/",
+        model: "seedance2.5",
+        submitPath: "/v1/videos",
+        pollPath: "/v1/videos/{id}",
+        apiKey: "sk-airongce",
+      },
+    }),
+    "utf8",
+  );
+  const inferred = loadConfig({ cwd: dir, env: {} });
+  assert.equal(inferred.videoGen.channel, "airongce-seedance");
+  assert.equal(inferred.videoGen.baseUrl, "https://one.airongce.com");
+});
+
 test("loadConfig 把 One API Lumi 的 /v1 前缀收回域名并迁移旧 Seedance 路径", async () => {
   const dir = await makeTempDir();
   await fs.mkdir(path.join(dir, "data"), { recursive: true });

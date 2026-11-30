@@ -58,6 +58,14 @@ const STAGE_INDEX = {
 
 const CAST_KIND_LABEL = { character: "角色", prop: "道具" };
 
+const VIDEO_PROTOCOL_OPTIONS = [
+  ["auto", "自动（按服务地址）"],
+  ["dashscope", "阿里百炼 DashScope"],
+  ["seedance", "One API Lumi Seedance"],
+  ["airongce", "AIRONGCE Seedance"],
+  ["generic", "通用 HTTP 契约"],
+];
+
 const STAGE_LABEL = Object.fromEntries(STAGES.map((stage) => [stage.key, stage.label]));
 
 const STATUS_TEXT = {
@@ -2956,11 +2964,11 @@ async function renderSettings() {
 
       <section class="card settings-card">
         <div class="card-head">
-          <div><div class="card-title">AI 画面生成</div><div class="card-sub">选择模型渠道后只需填写 API Key，其余参数自动生成</div></div>
+          <div><div class="card-title">AI 画面生成</div><div class="card-sub">选择模型渠道后只需填写 API Key；地址和协议可手动修改</div></div>
           <span class="pill ${s.videoGen.provider === "http" ? "pill-brand" : "pill-soft"}">${s.videoGen.provider === "http" ? (s.videoGen.apiKeySet ? "已启用" : "待填 API Key") : "未启用"}</span>
         </div>
         <div class="card-body">
-          <div class="settings-note">${icon("info", 16)}<span><strong>选择渠道后只需要填 API Key</strong>：模型、接口地址、提交/查询路径、轮询与超时参数会按渠道自动生成。阿里百炼走 <code>wan3.0-video</code> 异步视频接口；One API Lumi 走 <code>Seedance 2.5 / 2.0</code> 的 <code>/api/v3/contents/generations/tasks</code> 任务接口。<strong>One API Lumi / AIRONGCE 只接受公网参考图</strong>：通过公网域名/IP 访问本控制台时会自动识别地址，把本地角色/道具图转成带令牌的只读链接；也可在下方手动填写公网素材地址。没有 Key 时任务会在本地预检阶段报错，不会发起付费请求；切换渠道后请换填对应平台的 Key。</span></div>
+          <div class="settings-note">${icon("info", 16)}<span><strong>选择渠道后只需要填 API Key</strong>：模型、接口地址、提交/查询路径、轮询与超时参数会按渠道自动生成；接口地址和协议也可手动修改。阿里百炼走 <code>wan3.0-video</code> 异步视频接口；One API Lumi 走 <code>Seedance 2.5 / 2.0</code> 的 <code>/api/v3/contents/generations/tasks</code> 任务接口。<strong>One API Lumi / AIRONGCE 只接受公网参考图</strong>：通过公网域名/IP 访问本控制台时会自动识别地址，把本地角色/道具图转成带令牌的只读链接；也可在下方手动填写公网素材地址。没有 Key 时任务会在本地预检阶段报错，不会发起付费请求；切换渠道后请换填对应平台的 Key。</span></div>
           <div class="field-grid-2">
             <div class="field">
               <label for="videogen-channel">模型渠道</label>
@@ -2971,7 +2979,7 @@ async function renderSettings() {
             </div>
             <div class="field">
               <label>自动生成参数</label>
-              <span class="hint" id="videogen-auto-hint">选中渠道后地址、模型、路径等参数自动生成，只需要填写 API Key。</span>
+              <span class="hint" id="videogen-auto-hint">选中渠道后模型、路径等参数自动生成；接口地址和协议可手动覆盖。</span>
             </div>
           </div>
           <div id="videogen-key-wrap" ${activeVideoChannel?.channel === "none" ? "hidden" : ""}>
@@ -2988,8 +2996,18 @@ async function renderSettings() {
             <div class="field" id="videogen-model-readonly-wrap" ${videoModelOptions.length ? "hidden" : ""}>
               <label>模型（自动）</label><input class="input" id="videogen-auto-model" readonly />
             </div>
-            <div class="field"><label>接口地址（自动）</label><input class="input" id="videogen-auto-base-url" readonly /></div>
-            <div class="field"><label>接口协议（自动）</label><input class="input" id="videogen-auto-protocol" readonly /></div>
+            <div class="field">
+              <label for="videogen-auto-base-url">接口地址（自动，可修改）</label>
+              <input class="input" id="videogen-auto-base-url" placeholder="https://one.airongce.com/" />
+              <span class="hint">默认按渠道自动生成，可手动覆盖为自建网关地址。</span>
+            </div>
+            <div class="field">
+              <label for="videogen-auto-protocol">接口协议（自动，可修改）</label>
+              <select class="select" id="videogen-auto-protocol">
+                ${options(VIDEO_PROTOCOL_OPTIONS, s.videoGen.protocol ?? "auto")}
+              </select>
+              <span class="hint">默认按渠道自动选择，可手动切换后保存。</span>
+            </div>
             <div class="field"><label>提交路径（自动）</label><input class="input" id="videogen-auto-submit-path" readonly /></div>
             <div class="field"><label>查询路径（自动）</label><input class="input" id="videogen-auto-poll-path" readonly /></div>
             <div class="field"><label>轮询 / 超时（自动）</label><input class="input" id="videogen-auto-timing" readonly /></div>
@@ -3034,13 +3052,7 @@ async function renderSettings() {
               <div class="field">
                 <label for="videogen-protocol">接口协议</label>
                 <select class="select" id="videogen-protocol">
-                  ${options([
-                    ["auto", "自动（按服务地址）"],
-                    ["dashscope", "阿里百炼 DashScope"],
-                    ["seedance", "One API Lumi Seedance"],
-                    ["airongce", "AIRONGCE Seedance"],
-                    ["generic", "通用 HTTP 契约"],
-                  ], s.videoGen.protocol ?? "auto")}
+                  ${options(VIDEO_PROTOCOL_OPTIONS, s.videoGen.protocol ?? "auto")}
                 </select>
                 <div class="field-hint">服务地址或提交路径是阿里百炼时默认按异步接口发送；One API Lumi Seedance 会用 <code>content[]</code>（文字 + 公网图片）提交，并轮询 <code>content.video_url</code>；AIRONGCE 用扁平的 <code>images</code>/<code>first_frame_url</code> 提交，完成后从 <code>/v1/videos/{id}/content</code> 下载。</div>
               </div>
@@ -3318,9 +3330,17 @@ async function renderSettings() {
     if (videoAdvanced) videoAdvanced.hidden = channel !== "custom";
     if (videoPublicBaseWrap) videoPublicBaseWrap.hidden = option?.referenceImagesSupported !== false;
     if (fields) {
+      // 首次渲染保留已保存的手动覆盖；只有切换渠道（resetModel）才回到预设值。
+      const keepSavedOverrides = !resetModel;
       setVideoField("videogen-provider", fields.provider);
-      setVideoField("videogen-protocol", fields.protocol);
-      setVideoField("videogen-base-url", fields.baseUrl);
+      setVideoField(
+        "videogen-protocol",
+        keepSavedOverrides ? s.videoGen.protocol : fields.protocol,
+      );
+      setVideoField(
+        "videogen-base-url",
+        keepSavedOverrides ? s.videoGen.baseUrl : fields.baseUrl,
+      );
       setVideoField("videogen-edit-model", fields.editModel);
       setVideoField("videogen-submit-path", fields.submitPath);
       setVideoField("videogen-poll-path", fields.pollPath);
@@ -3372,6 +3392,12 @@ async function renderSettings() {
     }
   };
   videoChannelSelect?.addEventListener("change", () => syncVideoChannel(videoChannelSelect.value, true));
+  document.getElementById("videogen-auto-base-url")?.addEventListener("input", (event) => {
+    setVideoField("videogen-base-url", event.target.value);
+  });
+  document.getElementById("videogen-auto-protocol")?.addEventListener("change", (event) => {
+    setVideoField("videogen-protocol", event.target.value);
+  });
   videoModelSelect?.addEventListener("change", () => {
     setVideoField("videogen-model", videoModelSelect.value);
     updateVideoModelHint(videoChannels.find((item) => item.channel === videoChannelSelect?.value)?.models ?? []);
@@ -3491,15 +3517,19 @@ function collectSettings() {
   const ttsKey = secret("tts-api-key");
   if (ttsKey !== undefined) tts.apiKey = ttsKey;
 
+  const videoAutoFields = document.getElementById("videogen-auto-fields");
+  const videoUsesAutoFields = Boolean(videoAutoFields && !videoAutoFields.hidden);
   const videoGen = {
     channel: value("videogen-channel"),
     provider: value("videogen-provider"),
     model: value("videogen-model").trim(),
     editModel: value("videogen-edit-model").trim() || "wan2.7-videoedit",
-    baseUrl: value("videogen-base-url").trim(),
+    baseUrl: value(
+      videoUsesAutoFields ? "videogen-auto-base-url" : "videogen-base-url",
+    ).trim(),
     submitPath: value("videogen-submit-path").trim(),
     pollPath: value("videogen-poll-path").trim(),
-    protocol: value("videogen-protocol"),
+    protocol: value(videoUsesAutoFields ? "videogen-auto-protocol" : "videogen-protocol"),
     pollIntervalMs: number("videogen-poll-interval"),
     timeoutMs: number("videogen-timeout"),
     clipDurationSec: number("videogen-clip-duration"),

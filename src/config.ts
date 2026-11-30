@@ -18,11 +18,8 @@ export const DASHSCOPE_VIDEO_POLL_PATH = "/api/v1/tasks/{id}";
 export const ONEAPI_LUMI_VIDEO_BASE_URL = "https://nexus.cytain.com";
 export const ONEAPI_LUMI_TASKS_PATH = "/api/v3/contents/generations/tasks";
 export const ONEAPI_LUMI_TASK_PATH = "/api/v3/contents/generations/tasks/{id}";
-/**
- * AIRONGCE 的 Seedance 网关。文档当前只提供 http（令牌会明文传输），
- * 因此设置页会显式提示；用户仍可在高级设置里改成自己的 https 网关。
- */
-export const AIRONGCE_VIDEO_BASE_URL = "http://175.6.32.68:8081";
+/** AIRONGCE 的 Seedance 网关（HTTPS；旧的 HTTP IP 仍兼容已保存配置）。 */
+export const AIRONGCE_VIDEO_BASE_URL = "https://one.airongce.com";
 export const AIRONGCE_VIDEO_SUBMIT_PATH = "/v1/videos";
 export const AIRONGCE_VIDEO_POLL_PATH = "/v1/videos/{id}";
 
@@ -364,7 +361,7 @@ export const VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] = [
     channel: "airongce-seedance",
     label: "AIRONGCE · Seedance",
     description:
-      "AIRONGCE 聚合的 Seedance 2.5 / 2.0 / Fast / Mini；地址、路径、轮询参数已预置，只需填 API Key 并选择模型。该网关目前只提供 HTTP，令牌会明文传输；平台只接受公网参考图，通过公网域名/IP 访问本控制台时会自动把角色/道具图转成签名链接。",
+      "AIRONGCE 聚合的 Seedance 2.5 / 2.0 / Fast / Mini；地址、路径、轮询参数已预置，只需填 API Key 并选择模型。接口地址和协议可在下方手动覆盖；平台只接受公网 HTTPS 参考图，通过公网域名/IP 访问本控制台时会自动把角色/道具图转成签名链接。",
     apiKeyLabel: "AIRONGCE API 令牌",
     apiKeyHint: "在 AIRONGCE 控制台「令牌管理」创建，分组选 default，并确认账户余额充足。",
     editSupported: false,
@@ -837,7 +834,10 @@ function normalizeProviderTokens(config: AppConfig): void {
 function isAirongceBaseUrl(baseUrl: string): boolean {
   try {
     const url = new URL(baseUrl);
-    return url.hostname === "175.6.32.68" && url.port === "8081";
+    return (
+      url.hostname === "one.airongce.com" ||
+      (url.hostname === "175.6.32.68" && url.port === "8081")
+    );
   } catch {
     return false;
   }
@@ -932,6 +932,15 @@ function normalizeOneApiLumi(config: AppConfig): void {
 function normalizeVideoGenProtocol(config: AppConfig): void {
   migrateLegacySeedance(config);
   normalizeOneApiLumi(config);
+  // 旧版本 AIRONGCE 预置的是 HTTP IP；升级后自动迁到 HTTPS 域名，避免令牌明文传输。
+  try {
+    const url = new URL(config.videoGen.baseUrl);
+    if (url.hostname === "175.6.32.68" && url.port === "8081") {
+      config.videoGen.baseUrl = AIRONGCE_VIDEO_BASE_URL;
+    }
+  } catch {
+    // 地址不合法时交给后面的配置校验。
+  }
   if (!isDashscopeBaseUrl(config.videoGen.baseUrl)) return;
   // 常见的手填错误：把完整接口地址（或 compatible-mode 地址）当成「服务地址」。
   // 百炼的异步视频接口固定挂在域名根下，这里收回域名，避免路径重复。

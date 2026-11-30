@@ -356,7 +356,10 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     if (configured === "dashscope") return "dashscope";
     // 默认地址就是 AIRONGCE 网关时按它的扁平协议发送；旧配置只填 Key 也能跑。
     // 必须在模型名判断之前，否则 seedance2.0-* 会被误当成 One API Lumi。
-    if (configured === "auto" && /(^https?:\/\/)?175\.6\.32\.68:8081/.test(this.baseUrl)) {
+    if (
+      configured === "auto" &&
+      /^(?:https?:\/\/)?(one\.airongce\.com|175\.6\.32\.68:8081)(?:\/|$)/i.test(this.baseUrl)
+    ) {
       return "airongce";
     }
     if (configured === "auto" && /seedance/i.test(this.settings.model)) {
