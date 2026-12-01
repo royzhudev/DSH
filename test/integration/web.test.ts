@@ -229,7 +229,12 @@ test(
         videoGenChannels: Array<{
           channel: string;
           label: string;
-          models?: Array<{ id: string; label: string }>;
+          models?: Array<{
+            id: string;
+            label: string;
+            resolutions?: Array<{ id: string; label: string }>;
+            defaultResolution?: string;
+          }>;
           fields?: { model: string; protocol: string };
         }>;
         imageGen: { model: string; baseUrl: string; provider: string };
