@@ -200,7 +200,7 @@ function httpFailureMessage(status: number, text: string, requestUrl = ""): stri
     hints.push("平台限流或并发已满，稍等再试；已提交的任务可在设置页继续查询，不要重复提交");
   }
   if (/duration|时长|seconds|秒/.test(lower)) hints.push("该模型可能不支持所填时长（百炼 Wan 常见 5 秒；Seedance 2.0 系列 4–15 秒、2.5 为 4–30 秒）");
-  if (/size|resolution|分辨率|像素|aspect/.test(lower)) hints.push("分辨率填 480p / 720p / 1080p；画面方向用 ratio（竖屏 9:16、横屏 16:9）控制");
+  if (/size|resolution|分辨率|像素|aspect/.test(lower)) hints.push("分辨率填 480p / 720p / 1080p；方向用 ratio（9:16/16:9）控制；Seedance 参考图最多 1 张");
   if (/model/.test(lower)) hints.push("模型名称不被平台接受，核对模型名是否与服务商一致");
   if (/prompt|描述/.test(lower)) hints.push("描述可能触发了内容审核，换个说法再试");
   if (syncCallIssue) hints.push(syncHint);
@@ -435,7 +435,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       const minDuration = limits?.minDurationSec ?? 4;
       const maxDuration = limits?.maxDurationSec ?? 15;
       const duration = Math.min(maxDuration, Math.max(minDuration, Math.round(request.durationSec)));
-      // AIRONGCE 按像素分辨率计费；不同模型档位不同，不能统一写死 720p。
+      // AIRONGCE 的分辨率分档（480p/720p/1080p），不同模型档位不同，不能统一写死。
       const requestedResolution = this.settings.resolution.trim();
       const resolution =
         requestedResolution && limits?.resolutions?.includes(requestedResolution)
@@ -444,6 +444,26 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       const ratio =
         limits?.defaultRatio ??
         (image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO);
+      // AIRONGCE 的 Datasonce Seedance 网关实测只接受 1 张参考图；传 2 张以上会返回
+      // invalid_video_request（unsupported ... reference）。优先保留角色定妆照，其余角色靠提示词。
+      // H3 走同一协议但可接受多张，保留原来的最多 9 张。
+      const maxReferences = model === "MiniMax-H3" ? 9 : 1;
+      // Seedance 只有一张名额时优先角色定妆照，避免被同分镜的道具图占掉。
+      const referenceCandidates =
+        model === "MiniMax-H3"
+          ? referenceImages
+          : [
+              ...referenceImages.filter((reference) => reference.role === "character"),
+              ...referenceImages.filter((reference) => reference.role !== "character"),
+            ];
+      const selectedReferences = referenceCandidates.slice(0, maxReferences);
+      if (referenceImages.length > maxReferences) {
+        const kept = selectedReferences[0]?.name ?? "首张";
+        this.logger.warn(
+          `AIRONGCE ${model} 最多提交 ${maxReferences} 张参考图，已保留「${kept}」；` +
+            `其余 ${referenceImages.length - maxReferences} 张不会提交，避免平台返回 invalid_video_request`,
+        );
+      }
       return {
         model,
         prompt: request.prompt,
@@ -451,8 +471,8 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         resolution,
         ratio,
         // 参考图优先保证人物一致性；有参考图就不再传首帧，避免平台报素材组合不合法。
-        ...(referenceImages.length > 0
-          ? { images: referenceImages.slice(0, 9).map((reference) => reference.image) }
+        ...(selectedReferences.length > 0
+          ? { images: selectedReferences.map((reference) => reference.image) }
           : image
             ? { first_frame_url: image }
             : {}),

@@ -1427,6 +1427,20 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     const legacyBody = legacy.submitBody({ prompt: "旧配置的镜头", durationSec: 5 }, undefined, []);
     assert.equal(legacyBody.resolution, "720p", "旧的像素尺寸要回退到文档里的 720p");
     assert.equal(legacyBody.ratio, "9:16");
+    const multi = new HttpVideoGenProvider(settings, silentLogger) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: Array<{ role: string; name: string; image: string }>,
+      ) => Record<string, unknown>;
+    };
+    const multiBody = multi.submitBody({ prompt: "三个人在会议室", durationSec: 5 }, undefined, [
+      { role: "prop", name: "计算器", image: "https://cdn.example.com/prop.png" },
+      { role: "character", name: "林小满", image: "https://cdn.example.com/lin.png" },
+      { role: "character", name: "猪猪侠", image: "https://cdn.example.com/zhu.png" },
+    ]);
+    assert.deepEqual(multiBody.images, ["https://cdn.example.com/lin.png"], "Datasonce 只接受 1 张参考图，优先角色图");
+    assert.equal("first_frame_url" in multiBody, false, "多参考图时不应再传首帧");
     const h3 = new HttpVideoGenProvider(
       { ...settings, model: "MiniMax-H3" },
       silentLogger,
