@@ -1402,6 +1402,8 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
         imageUrl: "https://cdn.example.com/first.png",
         references: [
           { role: "character", name: "林小满", file: "https://cdn.example.com/ref.png" },
+          { role: "character", name: "周野", file: "https://cdn.example.com/ref-2.png" },
+          { role: "prop", name: "办公室", file: "https://cdn.example.com/ref-3.png" },
         ],
       },
       path.join(dir, "gen"),
@@ -1442,7 +1444,11 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     assert.equal(h3Body.resolution, "1366x768");
     assert.equal(h3Body.ratio, "16:9");
     assert.equal(h3Body.duration, 12);
-    assert.deepEqual(body.images, ["https://cdn.example.com/ref.png"]);
+    assert.deepEqual(
+      body.images,
+      ["https://cdn.example.com/ref.png"],
+      "Datasonce Seedance 只接受 1 张参考图，多张会被 400 拒绝",
+    );
     assert.equal("first_frame_url" in body, false, "有参考图时不应再传首帧");
     assert.equal(downloadedAuth.length, 1);
     assert.equal(downloadedAuth[0], "Bearer air-token");
