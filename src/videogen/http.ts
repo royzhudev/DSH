@@ -200,7 +200,7 @@ function httpFailureMessage(status: number, text: string, requestUrl = ""): stri
     hints.push("平台限流或并发已满，稍等再试；已提交的任务可在设置页继续查询，不要重复提交");
   }
   if (/duration|时长|seconds|秒/.test(lower)) hints.push("该模型可能不支持所填时长（百炼 Wan 常见 5 秒；Seedance 2.0 系列 4–15 秒、2.5 为 4–30 秒）");
-  if (/size|resolution|分辨率|像素|aspect/.test(lower)) hints.push("画面尺寸不被接受，可填 720*1280 或 1280*720");
+  if (/size|resolution|分辨率|像素|aspect/.test(lower)) hints.push("画面尺寸不被接受，可填 720*1280（竖屏）或 1280*720（横屏），注意用 * 而不是 x");
   if (/model/.test(lower)) hints.push("模型名称不被平台接受，核对模型名是否与服务商一致");
   if (/prompt|描述/.test(lower)) hints.push("描述可能触发了内容审核，换个说法再试");
   if (syncCallIssue) hints.push(syncHint);
@@ -440,10 +440,15 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       const resolution =
         requestedResolution && limits?.resolutions?.includes(requestedResolution)
           ? requestedResolution
-          : (limits?.defaultResolution ?? "1280x720");
+          : (limits?.defaultResolution ?? "720*1280");
+      // 横屏 1280*720 必须配 16:9；竖屏 720*1280 沿用自适应/9:16。
       const ratio =
         limits?.defaultRatio ??
-        (image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO);
+        (resolution === "1280*720"
+          ? "16:9"
+          : image && referenceImages.length === 0
+            ? "adaptive"
+            : this.DASHSCOPE_RATIO);
       return {
         model,
         prompt: request.prompt,
