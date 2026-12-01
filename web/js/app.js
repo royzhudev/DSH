@@ -2996,6 +2996,11 @@ async function renderSettings() {
             <div class="field" id="videogen-model-readonly-wrap" ${videoModelOptions.length ? "hidden" : ""}>
               <label>模型（自动）</label><input class="input" id="videogen-auto-model" readonly />
             </div>
+            <div class="field" id="videogen-resolution-select-wrap">
+              <label for="videogen-auto-resolution">视频分辨率（可切换）</label>
+              <select class="select" id="videogen-auto-resolution"></select>
+              <span class="hint" id="videogen-resolution-hint">不同模型支持的档位不同；AIRONGCE 按所选尺寸计费。</span>
+            </div>
             <div class="field">
               <label for="videogen-auto-base-url">接口地址（自动，可修改）</label>
               <input class="input" id="videogen-auto-base-url" placeholder="https://one.airongce.com/" />
@@ -3029,6 +3034,10 @@ async function renderSettings() {
               <div class="field">
                 <label for="videogen-model">模型</label>
                 <input class="input" id="videogen-model" value="${attr(s.videoGen.model)}" placeholder="video-gen-1" />
+              </div>
+              <div class="field">
+                <label for="videogen-resolution">视频分辨率</label>
+                <input class="input" id="videogen-resolution" value="${attr(s.videoGen.resolution ?? "")}" placeholder="1280x720" />
               </div>
               <div class="field">
                 <label for="videogen-edit-model">局部编辑模型</label>
@@ -3309,6 +3318,9 @@ async function renderSettings() {
   const videoModelSelectWrap = document.getElementById("videogen-model-select-wrap");
   const videoModelReadonlyWrap = document.getElementById("videogen-model-readonly-wrap");
   const videoModelHint = document.getElementById("videogen-model-hint");
+  const videoResolutionSelect = document.getElementById("videogen-auto-resolution");
+  const videoResolutionWrap = document.getElementById("videogen-resolution-select-wrap");
+  const videoResolutionHint = document.getElementById("videogen-resolution-hint");
   const videoPublicBaseWrap = document.getElementById("videogen-public-base-wrap");
   const setVideoField = (id, value) => {
     const el = document.getElementById(id);
@@ -3319,6 +3331,25 @@ async function renderSettings() {
     if (!videoModelHint) return;
     const current = models.find((item) => item.id === videoField("videogen-model"));
     videoModelHint.textContent = current?.hint ?? "";
+  };
+  const syncVideoResolution = (models, reset = false) => {
+    const current = models.find((item) => item.id === videoField("videogen-model"));
+    const resolutions = current?.resolutions ?? [];
+    if (videoResolutionWrap) videoResolutionWrap.hidden = resolutions.length === 0;
+    if (!videoResolutionSelect || resolutions.length === 0) return;
+    const saved = reset ? "" : videoField("videogen-resolution");
+    const selected =
+      resolutions.find((item) => item.id === saved) ??
+      resolutions.find((item) => item.id === current?.defaultResolution) ??
+      resolutions[0];
+    videoResolutionSelect.innerHTML = resolutions
+      .map((item) => `<option value="${attr(item.id)}">${esc(item.label)}</option>`)
+      .join("");
+    videoResolutionSelect.value = selected.id;
+    setVideoField("videogen-resolution", selected.id);
+    if (videoResolutionHint) {
+      videoResolutionHint.textContent = `当前模型支持：${resolutions.map((item) => item.label).join("、")}；AIRONGCE 按所选尺寸计费。`;
+    }
   };
   const syncVideoChannel = (channel, resetModel = false) => {
     const option = videoChannels.find((item) => item.channel === channel);
@@ -3347,6 +3378,10 @@ async function renderSettings() {
       setVideoField("videogen-poll-interval", String(fields.pollIntervalMs));
       setVideoField("videogen-timeout", String(fields.timeoutMs));
       setVideoField("videogen-clip-duration", String(fields.clipDurationSec));
+      setVideoField(
+        "videogen-resolution",
+        keepSavedOverrides ? s.videoGen.resolution ?? fields.resolution : fields.resolution,
+      );
       setVideoField("videogen-result-path", fields.resultPath);
     } else if (channel === "none") {
       setVideoField("videogen-provider", "none");
@@ -3368,9 +3403,11 @@ async function renderSettings() {
       if (videoModelSelectWrap) videoModelSelectWrap.hidden = false;
       if (videoModelReadonlyWrap) videoModelReadonlyWrap.hidden = true;
       updateVideoModelHint(models);
+      syncVideoResolution(models, resetModel);
     } else {
       if (videoModelSelectWrap) videoModelSelectWrap.hidden = true;
       if (videoModelReadonlyWrap) videoModelReadonlyWrap.hidden = false;
+      if (videoResolutionWrap) videoResolutionWrap.hidden = true;
       if (fields) setVideoField("videogen-model", fields.model);
     }
     const autoValues = {
@@ -3400,7 +3437,12 @@ async function renderSettings() {
   });
   videoModelSelect?.addEventListener("change", () => {
     setVideoField("videogen-model", videoModelSelect.value);
-    updateVideoModelHint(videoChannels.find((item) => item.channel === videoChannelSelect?.value)?.models ?? []);
+    const models = videoChannels.find((item) => item.channel === videoChannelSelect?.value)?.models ?? [];
+    updateVideoModelHint(models);
+    syncVideoResolution(models, false);
+  });
+  videoResolutionSelect?.addEventListener("change", () => {
+    setVideoField("videogen-resolution", videoResolutionSelect.value);
   });
   syncVideoChannel(s.videoGen.channel);
 
@@ -3523,6 +3565,9 @@ function collectSettings() {
     channel: value("videogen-channel"),
     provider: value("videogen-provider"),
     model: value("videogen-model").trim(),
+    resolution: value(
+      videoUsesAutoFields ? "videogen-auto-resolution" : "videogen-resolution",
+    ).trim(),
     editModel: value("videogen-edit-model").trim() || "wan2.7-videoedit",
     baseUrl: value(
       videoUsesAutoFields ? "videogen-auto-base-url" : "videogen-base-url",

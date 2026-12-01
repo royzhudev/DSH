@@ -170,9 +170,10 @@ function requestedVideoGenChannel(patch: Record<string, unknown>): VideoGenChann
 interface RequestedVideoGenOverrides {
   baseUrl?: string;
   protocol?: string;
+  resolution?: string;
 }
 
-/** 用户在下拉框旁手动改写的地址/协议；只从本次请求读取，不从旧配置回填。 */
+/** 用户在下拉框旁手动改写的地址/协议/分辨率；只从本次请求读取，不从旧配置回填。 */
 function requestedVideoGenOverrides(patch: Record<string, unknown>): RequestedVideoGenOverrides {
   const videoGen = patch.videoGen;
   if (!isRecord(videoGen)) return {};
@@ -184,7 +185,11 @@ function requestedVideoGenOverrides(patch: Record<string, unknown>): RequestedVi
     typeof videoGen.protocol === "string" && videoGen.protocol.trim()
       ? videoGen.protocol.trim()
       : undefined;
-  return { baseUrl, protocol };
+  const resolution =
+    typeof videoGen.resolution === "string" && videoGen.resolution.trim()
+      ? videoGen.resolution.trim()
+      : undefined;
+  return { baseUrl, protocol, resolution };
 }
 
 /** 把渠道的预置参数写进保存对象；API Key 与其他用户可调开关不受影响。 */
@@ -206,9 +211,19 @@ function applyVideoGenChannel(
   if (overrides.protocol) target.protocol = overrides.protocol;
   // 同一渠道可选多个模型时，保留用户在下拉框里选的那个；非法值回退渠道默认模型。
   const models = videoGenChannelOption(channel)?.models;
+  let selected = models?.find((model) => model.id === String(target.model ?? "").trim());
   if (models && typeof requestedModel === "string") {
-    const selected = models.find((model) => model.id === requestedModel.trim());
+    selected = models.find((model) => model.id === requestedModel.trim()) ?? selected;
     if (selected) target.model = selected.id;
+  }
+  // 分辨率是模型级参数：有下拉选项时只接受该模型声明的档位，否则用模型默认档位。
+  // 这样旧设置里的 720p 简称、切换模型后残留的 1080p 都不会被发给不支持的模型。
+  const requestedResolution =
+    typeof overrides.resolution === "string" ? overrides.resolution.trim() : undefined;
+  if (requestedResolution) target.resolution = requestedResolution;
+  if (selected?.resolutions?.length) {
+    const allowed = selected.resolutions.some((item) => item.id === target.resolution);
+    if (!allowed) target.resolution = selected.defaultResolution ?? selected.resolutions[0]!.id;
   }
 }
 

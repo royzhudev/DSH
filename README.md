@@ -198,7 +198,7 @@ cp video-agent.config.example.json video-agent.config.json
 
 ### AI 画面生成
 
-`videoGen.channel` 支持 `bailian-wan3`（默认，阿里百炼 Wan 3.0）、`aggregator-seedance2`（One API Lumi 的 Seedance 2.5 / 2.0 / Fast / Mini）、`airongce-seedance`（AIRONGCE 的 Seedance 2.5 / 2.0 / Fast / Mini）、`custom`（自定义 HTTP 网关）和 `none`。在设置页选中渠道后，模型、接口地址、提交/查询路径、轮询与超时参数会按渠道自动生成，**用户只需要填写 API Key（Seedance 渠道再选一个模型）**；预设渠道的接口地址和协议也允许手动覆盖（例如换自建 HTTPS 网关），其余参数仍自动生成；选 `custom` 时则需要手填全部参数。切到新渠道后请换填对应平台的 Key。
+`videoGen.channel` 支持 `bailian-wan3`（默认，阿里百炼 Wan 3.0）、`aggregator-seedance2`（One API Lumi 的 Seedance 2.5 / 2.0 / Fast / Mini）、`airongce-seedance`（AIRONGCE 的 Seedance 2.5 / 2.0 / Fast / Mini，以及 MiniMax H3）、`custom`（自定义 HTTP 网关）和 `none`。在设置页选中渠道后，模型、接口地址、提交/查询路径、轮询与超时参数会按渠道自动生成，**用户只需要填写 API Key（Seedance/AIRONGCE 渠道再选模型和分辨率）**；预设渠道的接口地址和协议也允许手动覆盖（例如换自建 HTTPS 网关），其余参数仍自动生成；选 `custom` 时则需要手填全部参数。切到新渠道后请换填对应平台的 Key。
 
 `videoGen.provider` 默认为 `http`，并预置阿里百炼（DashScope）的 Wan 视频模型：服务地址 `https://dashscope.aliyuncs.com`、模型 `wan3.0-video`、提交路径 `/api/v1/services/aigc/video-generation/video-synthesis`、查询路径 `/api/v1/tasks/{id}`。**API Key 需要自己填写**（设置页「AI 画面生成」的 API Key，或 `VIDEOGEN_API_KEY`）；没有 Key 时任务会在本地预检阶段直接报错，不会发起付费请求。不需要 AI 画面时把渠道改为「不使用」。
 
@@ -241,7 +241,7 @@ AIRONGCE · Seedance（`protocol=airongce`）：
 POST https://one.airongce.com/v1/videos
 Authorization: Bearer <API_TOKEN>
 
-{"model": "seedance2.5", "prompt": "...", "duration": 5, "resolution": "720p", "ratio": "9:16", "images": ["https://..."]}
+{"model": "seedance2.5", "prompt": "...", "duration": 5, "resolution": "1280x720", "ratio": "9:16", "images": ["https://..."]}
 
 GET https://one.airongce.com/v1/videos/{task_id}
 → {"id": "task_xxx", "status": "SUCCESS"}
@@ -250,7 +250,7 @@ GET https://one.airongce.com/v1/videos/{task_id}/content
 Authorization: Bearer <API_TOKEN>
 ```
 
-支持 `Seedance 2.0`（4–15 秒、480p/720p/1080p）、`seedance2.0-fast` / `seedance2.0-mini`（4–15 秒、480p/720p）和 `seedance2.5`（4–30 秒、480p/720p/1080p），设置页可切换。提交时 `images`（参考图）与 `first_frame_url`（首帧）互斥，程序有参考图时优先保证人物一致性；有首帧时比例用 `adaptive`，否则竖屏 `9:16`。查询状态为 `queued` / `NOT_START` / `SUBMITTED` / `IN_PROGRESS` / `SUCCESS` / `FAILURE`；成功后从 `/v1/videos/{id}/content` 下载，下载请求会带同一个 Bearer 令牌。按平台文档，`images`、首帧和参考视频都必须是**公网 HTTPS URL**，不接受 Base64，本地参考图会走与 One API Lumi 相同的签名公网链接，纯本机访问且未配置公网地址时按文字生成。
+支持 `Seedance 2.0`（4–15 秒、480p/720p/1080p）、`seedance2.0-fast` / `seedance2.0-mini`（4–15 秒、480p/720p）、`seedance2.5`（4–30 秒、480p/720p/1080p）和 `MiniMax-H3`（4–15 秒、768p/2K，带原生音频），设置页可切换模型和分辨率。`resolution` 按平台要求的精确尺寸传输：Seedance 为 `854x480` / `1280x720` / `1920x1080`，H3 为 `1366x768` / `2560x1440`；平台按该值匹配计费档位。提交时 `images`（参考图）与 `first_frame_url`（首帧）互斥，程序有参考图时优先保证人物一致性；有首帧时比例用 `adaptive`，否则竖屏 `9:16`。查询状态为 `queued` / `NOT_START` / `SUBMITTED` / `IN_PROGRESS` / `SUCCESS` / `FAILURE`；成功后从 `/v1/videos/{id}/content` 下载，下载请求会带同一个 Bearer 令牌。按平台文档，`images`、首帧和参考视频都必须是**公网 HTTPS URL**，不接受 Base64，本地参考图会走与 One API Lumi 相同的签名公网链接，纯本机访问且未配置公网地址时按文字生成。
 
 > AIRONGCE 现在默认走 `https://one.airongce.com`，令牌通过 HTTPS 传输。旧配置里的 `http://175.6.32.68:8081` 会在加载时自动迁到新地址；设置页选中该渠道后也可以手动覆盖接口地址和协议。
 
@@ -262,7 +262,7 @@ Authorization: Bearer <API_TOKEN>
 >
 > 成片局部修改用的是百炼视频编辑模型 `wan2.7-videoedit`，走同一个 API Key 与异步任务接口；一次只处理一镜，输出 720P，编辑后会自动保留原分镜音轨。该功能**仅阿里百炼渠道可用**：选 One API Lumi Seedance 渠道时页面会隐藏「局部修改」按钮，接口也会返回 409 提示切换渠道。
 >
-> 接入步骤：设置 → AI 画面生成 → 选择渠道（阿里百炼 Wan 3.0、One API Lumi · Seedance 或 AIRONGCE · Seedance）→ 只填该渠道的 API Key（Seedance 再选模型）→ 保存设置 → 点「生成测试视频」。地址、提交/查询路径、轮询与超时参数由渠道自动生成；接口地址和协议也可在预设渠道里手动覆盖。图生视频通常不需要填公网素材地址，通过公网域名/IP 访问控制台即可自动识别。
+> 接入步骤：设置 → AI 画面生成 → 选择渠道（阿里百炼 Wan 3.0、One API Lumi · Seedance 或 AIRONGCE · Seedance）→ 只填该渠道的 API Key（Seedance/AIRONGCE 再选模型和分辨率）→ 保存设置 → 点「生成测试视频」。地址、提交/查询路径、轮询与超时参数由渠道自动生成；接口地址和协议也可在预设渠道里手动覆盖。图生视频通常不需要填公网素材地址，通过公网域名/IP 访问控制台即可自动识别。
 >
 > 万相 3.0 的请求体是 `{model, input:{prompt, media[]}, parameters:{resolution, ratio, duration}}`：竖屏默认 `720P` + `9:16`，时长 2–30 秒；图生视频首帧放 `media:[{type:"first_frame", url:"data:image/png;base64,..."}]`。早期 Wan 模型仍用 `parameters.size` 与 `input.img_url`。
 >

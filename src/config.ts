@@ -8,6 +8,7 @@ import type {
   ScriptProviderName,
   TtsProviderName,
   VideoGenChannel,
+  VideoGenResolutionOption,
   VideoGenSettings,
 } from "./types.js";
 
@@ -29,6 +30,10 @@ export interface VideoGenModelOption {
   hint: string;
   minDurationSec: number;
   maxDurationSec: number;
+  /** 该模型允许的分辨率；未配置时由渠道/接口自行决定。 */
+  resolutions?: readonly VideoGenResolutionOption[];
+  /** 该模型的默认分辨率，必须出现在 resolutions 中。 */
+  defaultResolution?: string;
 }
 
 /** One API Lumi 文档里的 Seedance 模型；2.5 最高 1080p，2.0 系列为 4k/720p。 */
@@ -63,7 +68,25 @@ export const SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   },
 ] as const;
 
-/** AIRONGCE 文档里的 Seedance 模型名（与实际 API 的 model 字段一致，区分大小写）。 */
+/**
+ * AIRONGCE 视频模型（model 字段区分大小写）。
+ *
+ * 分辨率使用平台计费接口返回的原始尺寸，而不是 720p/1080p 这类简称：
+ * 平台按 resolution 的精确值匹配价格档位，传简称会匹配不到或落到错误档位。
+ * H3 是 MiniMax 的全模态视频模型，支持 1366x768 / 2560x1440，最长 15 秒。
+ * 平台公开模型列表中的 WAN 只有 wan2.7-image 图像模型，没有可接入的 WAN 视频型号。
+ */
+const AIRONGCE_480_720_1080: readonly VideoGenResolutionOption[] = [
+  { id: "854x480", label: "480p（854×480）" },
+  { id: "1280x720", label: "720p（1280×720）" },
+  { id: "1920x1080", label: "1080p（1920×1080）" },
+];
+const AIRONGCE_480_720: readonly VideoGenResolutionOption[] = AIRONGCE_480_720_1080.slice(0, 2);
+const AIRONGCE_H3_RESOLUTIONS: readonly VideoGenResolutionOption[] = [
+  { id: "1366x768", label: "768p（1366×768）" },
+  { id: "2560x1440", label: "2K（2560×1440）" },
+];
+
 export const AIRONGCE_SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   {
     id: "Seedance 2.0",
@@ -71,6 +94,8 @@ export const AIRONGCE_SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
     hint: "画质优先；支持参考图与首尾帧，最长 15 秒。",
     minDurationSec: 4,
     maxDurationSec: 15,
+    resolutions: AIRONGCE_480_720_1080,
+    defaultResolution: "1280x720",
   },
   {
     id: "seedance2.0-fast",
@@ -78,6 +103,8 @@ export const AIRONGCE_SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
     hint: "兼顾速度与质量；不支持 1080p，最长 15 秒。",
     minDurationSec: 4,
     maxDurationSec: 15,
+    resolutions: AIRONGCE_480_720,
+    defaultResolution: "1280x720",
   },
   {
     id: "seedance2.0-mini",
@@ -85,6 +112,8 @@ export const AIRONGCE_SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
     hint: "最便宜的批量档；不支持 1080p，最长 15 秒。",
     minDurationSec: 4,
     maxDurationSec: 15,
+    resolutions: AIRONGCE_480_720,
+    defaultResolution: "1280x720",
   },
   {
     id: "seedance2.5",
@@ -92,6 +121,17 @@ export const AIRONGCE_SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
     hint: "最长 30 秒，编辑/续写能力更强；支持 1080p。",
     minDurationSec: 4,
     maxDurationSec: 30,
+    resolutions: AIRONGCE_480_720_1080,
+    defaultResolution: "1280x720",
+  },
+  {
+    id: "MiniMax-H3",
+    label: "MiniMax H3（4–15 秒，768p/2K）",
+    hint: "全模态视频模型，最长 15 秒，支持原生立体声音频；分辨率 1366×768 或 2560×1440。",
+    minDurationSec: 4,
+    maxDurationSec: 15,
+    resolutions: AIRONGCE_H3_RESOLUTIONS,
+    defaultResolution: "1366x768",
   },
 ] as const;
 
@@ -158,6 +198,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     protocol: "auto",
     baseUrl: DASHSCOPE_VIDEO_BASE_URL,
     model: "wan3.0-video",
+    resolution: "720P",
     editModel: "wan2.7-videoedit",
     submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
     pollPath: DASHSCOPE_VIDEO_POLL_PATH,
@@ -255,6 +296,7 @@ export type VideoGenChannelFields = Pick<
   | "protocol"
   | "baseUrl"
   | "model"
+  | "resolution"
   | "editModel"
   | "submitPath"
   | "pollPath"
@@ -286,6 +328,7 @@ const BAILIAN_WAN3_FIELDS: VideoGenChannelFields = {
   protocol: "dashscope",
   baseUrl: DASHSCOPE_VIDEO_BASE_URL,
   model: "wan3.0-video",
+  resolution: "720P",
   editModel: "wan2.7-videoedit",
   submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
   pollPath: DASHSCOPE_VIDEO_POLL_PATH,
@@ -301,6 +344,7 @@ const ONEAPI_LUMI_SEEDANCE_FIELDS: VideoGenChannelFields = {
   protocol: "seedance",
   baseUrl: ONEAPI_LUMI_VIDEO_BASE_URL,
   model: SEEDANCE_MODEL_OPTIONS[0]!.id,
+  resolution: "720p",
   editModel: "wan2.7-videoedit",
   submitPath: ONEAPI_LUMI_TASKS_PATH,
   pollPath: ONEAPI_LUMI_TASK_PATH,
@@ -316,6 +360,7 @@ const AIRONGCE_SEEDANCE_FIELDS: VideoGenChannelFields = {
   protocol: "airongce",
   baseUrl: AIRONGCE_VIDEO_BASE_URL,
   model: AIRONGCE_SEEDANCE_MODEL_OPTIONS[2]!.id,
+  resolution: "1280x720",
   editModel: "wan2.7-videoedit",
   submitPath: AIRONGCE_VIDEO_SUBMIT_PATH,
   pollPath: AIRONGCE_VIDEO_POLL_PATH,
@@ -544,6 +589,10 @@ function applyEnv(config: AppConfig, env: NodeJS.ProcessEnv): void {
   config.videoGen.baseUrl = set(config.videoGen.baseUrl, envString(env, "VIDEOGEN_BASE_URL"));
   config.videoGen.apiKey = set(config.videoGen.apiKey, envString(env, "VIDEOGEN_API_KEY"));
   config.videoGen.model = set(config.videoGen.model, envString(env, "VIDEOGEN_MODEL"));
+  config.videoGen.resolution = set(
+    config.videoGen.resolution,
+    envString(env, "VIDEOGEN_RESOLUTION"),
+  );
 
   config.lipsync.enabled = set(config.lipsync.enabled, envBoolean(env, "LIPSYNC_ENABLED"));
   const lipsyncProvider = envString(env, "LIPSYNC_PROVIDER") as "none" | "dashscope" | undefined;
@@ -680,6 +729,9 @@ function validateConfig(config: AppConfig): void {
     }
     if (!config.videoGen.model) {
       throw new AppError("启用 AI 画面生成时，必须配置模型名称", { code: "CONFIG_INVALID" });
+    }
+    if (!config.videoGen.resolution.trim()) {
+      throw new AppError("启用 AI 画面生成时，必须配置视频分辨率", { code: "CONFIG_INVALID" });
     }
     if (!config.videoGen.submitPath.startsWith("/") || !config.videoGen.pollPath.startsWith("/")) {
       throw new AppError("AI 画面生成的请求路径必须以 / 开头", { code: "CONFIG_INVALID" });

@@ -206,6 +206,8 @@ test(
     assert.doesNotMatch(scriptText, /id="videogen-auto-base-url"[^>]*readonly/);
     assert.match(scriptText, /videogen-channel-model/);
     assert.match(scriptText, /videogen-model-select-wrap/);
+    assert.match(scriptText, /videogen-auto-resolution/);
+    assert.match(scriptText, /videogen-resolution/);
     assert.match(scriptText, /videogen-public-base-url/);
     assert.match(scriptText, /data-test="douyin"/);
     assert.match(scriptText, /segment-edit-dialog/);
@@ -258,7 +260,13 @@ test(
     );
     assert.equal(airongceChannel?.fields?.model, "seedance2.0-mini");
     assert.equal(airongceChannel?.fields?.protocol, "airongce");
-    assert.equal(airongceChannel?.models?.length, 4);
+    assert.equal(airongceChannel?.models?.length, 5);
+    const h3 = airongceChannel?.models?.find((item) => item.id === "MiniMax-H3");
+    assert.deepEqual(
+      h3?.resolutions?.map((item) => item.id),
+      ["1366x768", "2560x1440"],
+    );
+    assert.equal(h3?.defaultResolution, "1366x768");
 
     const putResponse = await jsonRequest(request, `${app.url}/api/settings`, {
       script: { provider: "offline", model: "ui-model" },

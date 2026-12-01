@@ -179,7 +179,7 @@ test("SettingsStore 选中 AIRONGCE 渠道后只填 API Key，模型可切换并
   assert.equal(saved.videoGen.apiKeySet, true);
   const airongce = saved.videoGenChannels.find((item) => item.channel === "airongce-seedance");
   assert.equal(airongce?.fields?.protocol, "airongce");
-  assert.equal(airongce?.models?.length, 4);
+  assert.equal(airongce?.models?.length, 5);
 
   await store.update({
     videoGen: { channel: "airongce-seedance", model: "Seedance 2.0" },
@@ -190,6 +190,18 @@ test("SettingsStore 选中 AIRONGCE 渠道后只填 API Key，模型可切换并
   assert.equal(reloaded.videoGen.model, "Seedance 2.0");
   assert.equal(reloaded.videoGen.protocol, "airongce");
   assert.equal(reloaded.videoGen.baseUrl, AIRONGCE_VIDEO_BASE_URL);
+
+  // H3 有自己的尺寸档位：切模型时残留的 Seedance 720p 尺寸要回退到 H3 默认 1366x768，
+  // 显式选择 2K 时则保留并写入设置。
+  await store.update({
+    videoGen: { channel: "airongce-seedance", model: "MiniMax-H3", resolution: "1280x720" },
+  });
+  assert.equal(config.videoGen.model, "MiniMax-H3");
+  assert.equal(config.videoGen.resolution, "1366x768");
+  await store.update({
+    videoGen: { channel: "airongce-seedance", model: "MiniMax-H3", resolution: "2560x1440" },
+  });
+  assert.equal(config.videoGen.resolution, "2560x1440");
 });
 
 test("SettingsStore 允许手动覆盖 AIRONGCE 的接口地址和协议，重启后保留", async () => {

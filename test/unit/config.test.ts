@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { loadConfig, resolveScriptProvider, summarizeConfig } from "../../src/config.js";
+import {
+  AIRONGCE_SEEDANCE_MODEL_OPTIONS,
+  loadConfig,
+  resolveScriptProvider,
+  summarizeConfig,
+} from "../../src/config.js";
 import { AppError } from "../../src/errors.js";
 import { makeTempDir } from "../helpers.js";
 
@@ -351,4 +356,21 @@ test("loadConfig 把旧版词易 Token 的 Seedance 设置迁到 One API Lumi", 
   assert.equal(config.videoGen.pollPath, "/api/v3/contents/generations/tasks/{id}");
   assert.equal(config.videoGen.resultPath, "content.video_url");
   assert.equal(config.videoGen.apiKey, "sk-old");
+});
+
+test("AIRONGCE 模型声明 H3 的 768p/2K 精确尺寸与 Seedance 尺寸", () => {
+  const h3 = AIRONGCE_SEEDANCE_MODEL_OPTIONS.find((item) => item.id === "MiniMax-H3");
+  assert.ok(h3);
+  assert.equal(h3?.minDurationSec, 4);
+  assert.equal(h3?.maxDurationSec, 15);
+  assert.deepEqual(
+    h3?.resolutions?.map((item) => item.id),
+    ["1366x768", "2560x1440"],
+  );
+  assert.equal(h3?.defaultResolution, "1366x768");
+  const seedance25 = AIRONGCE_SEEDANCE_MODEL_OPTIONS.find((item) => item.id === "seedance2.5");
+  assert.deepEqual(
+    seedance25?.resolutions?.map((item) => item.id),
+    ["854x480", "1280x720", "1920x1080"],
+  );
 });

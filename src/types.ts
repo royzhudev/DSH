@@ -322,6 +322,12 @@ export type VideoGenChannel =
   | "airongce-seedance"
   | "custom";
 
+export interface VideoGenResolutionOption {
+  /** 传给视频接口的原始值，例如 1280x720；AIRONGCE 按该值计费。 */
+  id: string;
+  label: string;
+}
+
 export interface VideoGenSettings {
   channel: VideoGenChannel;
   provider: VideoGenProviderName;
@@ -335,6 +341,11 @@ export interface VideoGenSettings {
   protocol: "auto" | "dashscope" | "generic" | "seedance" | "airongce";
   apiKey?: string;
   model: string;
+  /**
+   * 请求的视频分辨率，按模型传原始尺寸（如 1280x720、1366x768）。
+   * 不同模型支持的档位不同；AIRONGCE 的计费也按这个值匹配。
+   */
+  resolution: string;
   /** 已生成分镜的局部编辑模型；默认 wan2.7-videoedit。 */
   editModel: string;
   /** 提交任务路径，默认 /v1/videos/generations。 */

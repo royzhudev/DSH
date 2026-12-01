@@ -1411,12 +1411,27 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     const body = submitted[0]!;
     assert.equal(body.model, "seedance2.5");
     assert.equal(body.duration, 30, "2.5 最长 30 秒，超长请求要收敛到上限");
-    assert.equal(body.resolution, "720p");
+    assert.equal(body.resolution, "1280x720");
     assert.deepEqual(body.images, ["https://cdn.example.com/ref.png"]);
     assert.equal("first_frame_url" in body, false, "有参考图时不应再传首帧");
     assert.equal(downloadedAuth.length, 1);
     assert.equal(downloadedAuth[0], "Bearer air-token");
     assert.equal(await fs.stat(generated.file).then((stat) => stat.size > 0), true);
+    // H3 使用另一套精确尺寸档位；请求 40 秒应收敛到 15 秒，且分辨率按所选 2K 发送。
+    const h3 = new HttpVideoGenProvider(
+      { ...settings, model: "MiniMax-H3", resolution: "2560x1440" },
+      silentLogger,
+    );
+    const h3Generated = await h3.generate(
+      { prompt: "全模态视频测试", durationSec: 40 },
+      path.join(dir, "gen-h3"),
+    );
+    assert.equal(h3Generated.durationSec > 0.5, true);
+    assert.equal(submitted.length, 2);
+    const h3Body = submitted[1]!;
+    assert.equal(h3Body.model, "MiniMax-H3");
+    assert.equal(h3Body.duration, 15, "H3 最长 15 秒，超长请求要收敛到上限");
+    assert.equal(h3Body.resolution, "2560x1440");
     await assert.rejects(
       provider.generate(
         { prompt: "http 图片", durationSec: 5, imageUrl: "http://cdn.example.com/first.png" },

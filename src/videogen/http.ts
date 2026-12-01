@@ -435,12 +435,19 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       const minDuration = limits?.minDurationSec ?? 4;
       const maxDuration = limits?.maxDurationSec ?? 15;
       const duration = Math.min(maxDuration, Math.max(minDuration, Math.round(request.durationSec)));
+      // 平台按 resolution 的精确尺寸匹配计费档位；模型下拉框只提供该模型声明的档位。
+      // 兼容旧设置里没有 resolution 或仍是 720p 简称的情况，回退到模型默认尺寸。
+      const configuredResolution = this.settings.resolution?.trim();
+      const resolution =
+        limits?.resolutions?.some((item) => item.id === configuredResolution)
+          ? configuredResolution
+          : limits?.defaultResolution ?? configuredResolution ?? "1280x720";
       const ratio = image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO;
       return {
         model,
         prompt: request.prompt,
         duration,
-        resolution: "720p",
+        resolution,
         ratio,
         // 参考图优先保证人物一致性；有参考图就不再传首帧，避免平台报素材组合不合法。
         ...(referenceImages.length > 0
