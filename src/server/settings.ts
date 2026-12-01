@@ -212,9 +212,16 @@ function applyVideoGenChannel(
   if (overrides.resolution) target.resolution = overrides.resolution;
   // 同一渠道可选多个模型时，保留用户在下拉框里选的那个；非法值回退渠道默认模型。
   const models = videoGenChannelOption(channel)?.models;
+  let selected = models?.find((model) => model.id === String(target.model ?? "").trim());
   if (models && typeof requestedModel === "string") {
-    const selected = models.find((model) => model.id === requestedModel.trim());
+    selected = models.find((model) => model.id === requestedModel.trim()) ?? selected;
     if (selected) target.model = selected.id;
+  }
+  // 分辨率是模型级参数：旧版的 1280x720 / 1920x1080 或切换模型后残留的值
+  // 不在当前模型档位里时，回退到该模型默认值（Datasonce Seedance 用 * 分隔）。
+  if (selected?.resolutions?.length) {
+    const allowed = selected.resolutions.some((item) => item === target.resolution);
+    if (!allowed) target.resolution = selected.defaultResolution ?? selected.resolutions[0]!;
   }
 }
 

@@ -29,7 +29,7 @@ export interface VideoGenModelOption {
   hint: string;
   minDurationSec: number;
   maxDurationSec: number;
-  /** 平台接受的像素分辨率（如 1280x720）；留空时沿用渠道默认。 */
+  /** 平台接受的像素分辨率（如 720*1280）；留空时沿用渠道默认。 */
   resolutions?: readonly string[];
   /** 未单独选择分辨率时使用的默认值。 */
   defaultResolution?: string;
@@ -76,39 +76,39 @@ export const SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
 export const AIRONGCE_VIDEO_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   {
     id: "Seedance 2.0",
-    label: "Seedance 2.0（4–15 秒，480p/720p/1080p）",
-    hint: "画质优先；支持参考图与首尾帧，最长 15 秒；分辨率 854x480 / 1280x720 / 1920x1080。",
+    label: "Seedance 2.0（4–15 秒，720p 竖屏/横屏）",
+    hint: "画质优先；支持参考图与首尾帧，最长 15 秒；分辨率 720*1280（竖屏）/ 1280*720（横屏）。",
     minDurationSec: 4,
     maxDurationSec: 15,
-    resolutions: ["854x480", "1280x720", "1920x1080"],
-    defaultResolution: "1280x720",
+    resolutions: ["720*1280", "1280*720"],
+    defaultResolution: "720*1280",
   },
   {
     id: "seedance2.0-fast",
-    label: "Seedance 2.0 Fast（4–15 秒，480p/720p）",
-    hint: "兼顾速度与质量；最长 15 秒；分辨率 854x480 / 1280x720。",
+    label: "Seedance 2.0 Fast（4–15 秒，720p 竖屏/横屏）",
+    hint: "兼顾速度与质量；最长 15 秒；分辨率 720*1280（竖屏）/ 1280*720（横屏）。",
     minDurationSec: 4,
     maxDurationSec: 15,
-    resolutions: ["854x480", "1280x720"],
-    defaultResolution: "1280x720",
+    resolutions: ["720*1280", "1280*720"],
+    defaultResolution: "720*1280",
   },
   {
     id: "seedance2.0-mini",
-    label: "Seedance 2.0 Mini（4–15 秒，480p/720p）",
-    hint: "最便宜的批量档；最长 15 秒；分辨率 854x480 / 1280x720。",
+    label: "Seedance 2.0 Mini（4–15 秒，720p 竖屏/横屏）",
+    hint: "最便宜的批量档；最长 15 秒；分辨率 720*1280（竖屏）/ 1280*720（横屏）。",
     minDurationSec: 4,
     maxDurationSec: 15,
-    resolutions: ["854x480", "1280x720"],
-    defaultResolution: "1280x720",
+    resolutions: ["720*1280", "1280*720"],
+    defaultResolution: "720*1280",
   },
   {
     id: "seedance2.5",
-    label: "Seedance 2.5（4–30 秒，480p/720p/1080p）",
-    hint: "最长 30 秒，编辑/续写能力更强；分辨率 854x480 / 1280x720 / 1920x1080。",
+    label: "Seedance 2.5（4–30 秒，720p 竖屏/横屏）",
+    hint: "最长 30 秒，编辑/续写能力更强；分辨率 720*1280（竖屏）/ 1280*720（横屏）。",
     minDurationSec: 4,
     maxDurationSec: 30,
-    resolutions: ["854x480", "1280x720", "1920x1080"],
-    defaultResolution: "1280x720",
+    resolutions: ["720*1280", "1280*720"],
+    defaultResolution: "720*1280",
   },
   {
     id: "MiniMax-H3",

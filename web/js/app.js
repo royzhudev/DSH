@@ -3338,9 +3338,15 @@ async function renderSettings() {
       return;
     }
     const selected = resolutions.includes(preferred) ? preferred : "";
+    const labelOf = (value) =>
+      value === "720*1280"
+        ? "720*1280（竖屏）"
+        : value === "1280*720"
+          ? "1280*720（横屏）"
+          : value;
     select.innerHTML = [
       `<option value="">自动（${esc(model.defaultResolution ?? resolutions[0])}）</option>`,
-      ...resolutions.map((value) => `<option value="${attr(value)}">${esc(value)}</option>`),
+      ...resolutions.map((value) => `<option value="${attr(value)}">${esc(labelOf(value))}</option>`),
     ].join("");
     select.value = selected;
     if (hint) {

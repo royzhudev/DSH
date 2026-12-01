@@ -440,10 +440,12 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       const resolution =
         requestedResolution && limits?.resolutions?.includes(requestedResolution)
           ? requestedResolution
-          : (limits?.defaultResolution ?? "1280x720");
+          : (limits?.defaultResolution ?? "720*1280");
+      // 竖屏 / 横屏分辨率要和 ratio 一致；有首帧时沿用 adaptive，保留平台按首帧取景的能力。
+      const sizeRatio = resolution === "1280*720" ? "16:9" : this.DASHSCOPE_RATIO;
       const ratio =
         limits?.defaultRatio ??
-        (image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO);
+        (image && referenceImages.length === 0 ? "adaptive" : sizeRatio);
       return {
         model,
         prompt: request.prompt,
