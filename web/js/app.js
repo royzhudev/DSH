@@ -2996,6 +2996,11 @@ async function renderSettings() {
             <div class="field" id="videogen-model-readonly-wrap" ${videoModelOptions.length ? "hidden" : ""}>
               <label>模型（自动）</label><input class="input" id="videogen-auto-model" readonly />
             </div>
+            <div class="field" id="videogen-resolution-wrap" hidden>
+              <label for="videogen-resolution">分辨率（自动，可修改）</label>
+              <select class="select" id="videogen-resolution"></select>
+              <span class="hint" id="videogen-resolution-hint"></span>
+            </div>
             <div class="field">
               <label for="videogen-auto-base-url">接口地址（自动，可修改）</label>
               <input class="input" id="videogen-auto-base-url" placeholder="https://one.airongce.com/" />
@@ -3320,10 +3325,33 @@ async function renderSettings() {
     const current = models.find((item) => item.id === videoField("videogen-model"));
     videoModelHint.textContent = current?.hint ?? "";
   };
+  const updateVideoResolutionOptions = (model, preferred = "") => {
+    const wrap = document.getElementById("videogen-resolution-wrap");
+    const select = document.getElementById("videogen-resolution");
+    const hint = document.getElementById("videogen-resolution-hint");
+    if (!wrap || !select) return;
+    const resolutions = model?.resolutions ?? [];
+    wrap.hidden = resolutions.length === 0;
+    if (!resolutions.length) {
+      select.innerHTML = "";
+      if (hint) hint.textContent = "";
+      return;
+    }
+    const selected = resolutions.includes(preferred) ? preferred : "";
+    select.innerHTML = [
+      `<option value="">自动（${esc(model.defaultResolution ?? resolutions[0])}）</option>`,
+      ...resolutions.map((value) => `<option value="${attr(value)}">${esc(value)}</option>`),
+    ].join("");
+    select.value = selected;
+    if (hint) {
+      hint.textContent = `平台按像素分辨率计费；可选 ${resolutions.join(" / ")}。`;
+    }
+  };
   const syncVideoChannel = (channel, resetModel = false) => {
     const option = videoChannels.find((item) => item.channel === channel);
     const fields = option?.fields;
     const models = option?.models ?? [];
+    const keepSavedOverrides = !resetModel;
     if (videoChannelHint) videoChannelHint.textContent = option?.description ?? "";
     if (videoKeyWrap) videoKeyWrap.hidden = channel === "none";
     if (videoAutoFields) videoAutoFields.hidden = !fields;
@@ -3331,7 +3359,6 @@ async function renderSettings() {
     if (videoPublicBaseWrap) videoPublicBaseWrap.hidden = option?.referenceImagesSupported !== false;
     if (fields) {
       // 首次渲染保留已保存的手动覆盖；只有切换渠道（resetModel）才回到预设值。
-      const keepSavedOverrides = !resetModel;
       setVideoField("videogen-provider", fields.provider);
       setVideoField(
         "videogen-protocol",
@@ -3368,6 +3395,10 @@ async function renderSettings() {
       if (videoModelSelectWrap) videoModelSelectWrap.hidden = false;
       if (videoModelReadonlyWrap) videoModelReadonlyWrap.hidden = true;
       updateVideoModelHint(models);
+      updateVideoResolutionOptions(
+        selected,
+        keepSavedOverrides ? s.videoGen.resolution : "",
+      );
     } else {
       if (videoModelSelectWrap) videoModelSelectWrap.hidden = true;
       if (videoModelReadonlyWrap) videoModelReadonlyWrap.hidden = false;
@@ -3400,7 +3431,13 @@ async function renderSettings() {
   });
   videoModelSelect?.addEventListener("change", () => {
     setVideoField("videogen-model", videoModelSelect.value);
-    updateVideoModelHint(videoChannels.find((item) => item.channel === videoChannelSelect?.value)?.models ?? []);
+    const channelModels =
+      videoChannels.find((item) => item.channel === videoChannelSelect?.value)?.models ?? [];
+    updateVideoModelHint(channelModels);
+    updateVideoResolutionOptions(
+      channelModels.find((item) => item.id === videoModelSelect.value),
+      "",
+    );
   });
   syncVideoChannel(s.videoGen.channel);
 
@@ -3523,6 +3560,7 @@ function collectSettings() {
     channel: value("videogen-channel"),
     provider: value("videogen-provider"),
     model: value("videogen-model").trim(),
+    resolution: videoUsesAutoFields ? value("videogen-resolution") : "",
     editModel: value("videogen-edit-model").trim() || "wan2.7-videoedit",
     baseUrl: value(
       videoUsesAutoFields ? "videogen-auto-base-url" : "videogen-base-url",

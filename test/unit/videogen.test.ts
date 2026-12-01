@@ -1386,6 +1386,7 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
       baseUrl,
       apiKey: "air-token",
       model: "seedance2.5",
+      resolution: "1920x1080",
       submitPath: "/v1/videos",
       pollPath: "/v1/videos/{id}",
       pollIntervalMs: 50,
@@ -1411,7 +1412,22 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     const body = submitted[0]!;
     assert.equal(body.model, "seedance2.5");
     assert.equal(body.duration, 30, "2.5 最长 30 秒，超长请求要收敛到上限");
-    assert.equal(body.resolution, "720p");
+    assert.equal(body.resolution, "1920x1080");
+    const h3 = new HttpVideoGenProvider(
+      { ...settings, model: "MiniMax-H3" },
+      silentLogger,
+    ) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: [],
+      ) => Record<string, unknown>;
+    };
+    const h3Body = h3.submitBody({ prompt: "一段带环境声的镜头", durationSec: 12 }, undefined, []);
+    assert.equal(h3Body.model, "MiniMax-H3");
+    assert.equal(h3Body.resolution, "1366x768");
+    assert.equal(h3Body.ratio, "16:9");
+    assert.equal(h3Body.duration, 12);
     assert.deepEqual(body.images, ["https://cdn.example.com/ref.png"]);
     assert.equal("first_frame_url" in body, false, "有参考图时不应再传首帧");
     assert.equal(downloadedAuth.length, 1);

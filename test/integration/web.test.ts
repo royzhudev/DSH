@@ -203,6 +203,7 @@ test(
     assert.match(scriptText, /videogen-auto-fields/);
     assert.match(scriptText, /id="videogen-auto-base-url"/);
     assert.match(scriptText, /id="videogen-auto-protocol"/);
+    assert.match(scriptText, /id="videogen-resolution"/);
     assert.doesNotMatch(scriptText, /id="videogen-auto-base-url"[^>]*readonly/);
     assert.match(scriptText, /videogen-channel-model/);
     assert.match(scriptText, /videogen-model-select-wrap/);
@@ -258,7 +259,7 @@ test(
     );
     assert.equal(airongceChannel?.fields?.model, "seedance2.0-mini");
     assert.equal(airongceChannel?.fields?.protocol, "airongce");
-    assert.equal(airongceChannel?.models?.length, 4);
+    assert.equal(airongceChannel?.models?.length, 5);
 
     const putResponse = await jsonRequest(request, `${app.url}/api/settings`, {
       script: { provider: "offline", model: "ui-model" },

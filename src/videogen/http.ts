@@ -1,6 +1,6 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { AIRONGCE_SEEDANCE_MODEL_OPTIONS, SEEDANCE_MODEL_OPTIONS } from "../config.js";
+import { AIRONGCE_VIDEO_MODEL_OPTIONS, SEEDANCE_MODEL_OPTIONS } from "../config.js";
 import type { GeneratedClip, VideoGenProvider, VideoGenRequest, VideoGenSettings } from "../types.js";
 import type { Logger } from "../logger.js";
 import { AppError, toErrorMessage } from "../errors.js";
@@ -431,16 +431,24 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     if (this.protocol() === "airongce") {
       // AIRONGCE 是扁平字段协议：images 与 first_frame_url 互斥，分辨率/时长按模型档位。
       const model = this.settings.model.trim();
-      const limits = AIRONGCE_SEEDANCE_MODEL_OPTIONS.find((item) => item.id === model);
+      const limits = AIRONGCE_VIDEO_MODEL_OPTIONS.find((item) => item.id === model);
       const minDuration = limits?.minDurationSec ?? 4;
       const maxDuration = limits?.maxDurationSec ?? 15;
       const duration = Math.min(maxDuration, Math.max(minDuration, Math.round(request.durationSec)));
-      const ratio = image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO;
+      // AIRONGCE 按像素分辨率计费；不同模型档位不同，不能统一写死 720p。
+      const requestedResolution = this.settings.resolution.trim();
+      const resolution =
+        requestedResolution && limits?.resolutions?.includes(requestedResolution)
+          ? requestedResolution
+          : (limits?.defaultResolution ?? "1280x720");
+      const ratio =
+        limits?.defaultRatio ??
+        (image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO);
       return {
         model,
         prompt: request.prompt,
         duration,
-        resolution: "720p",
+        resolution,
         ratio,
         // 参考图优先保证人物一致性；有参考图就不再传首帧，避免平台报素材组合不合法。
         ...(referenceImages.length > 0
