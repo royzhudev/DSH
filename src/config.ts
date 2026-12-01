@@ -29,6 +29,12 @@ export interface VideoGenModelOption {
   hint: string;
   minDurationSec: number;
   maxDurationSec: number;
+  /** 平台接受的像素分辨率（如 1280x720）；留空时沿用渠道默认。 */
+  resolutions?: readonly string[];
+  /** 未单独选择分辨率时使用的默认值。 */
+  defaultResolution?: string;
+  /** 默认输出比例；留空时按竖屏 9:16。 */
+  defaultRatio?: string;
 }
 
 /** One API Lumi 文档里的 Seedance 模型；2.5 最高 1080p，2.0 系列为 4k/720p。 */
@@ -63,35 +69,56 @@ export const SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   },
 ] as const;
 
-/** AIRONGCE 文档里的 Seedance 模型名（与实际 API 的 model 字段一致，区分大小写）。 */
-export const AIRONGCE_SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
+/**
+ * AIRONGCE 视频模型。Seedance 以扁平字段提交；MiniMax-H3 走同一个 /v1/videos，
+ * 但分辨率是像素值（1366x768 / 2560x1440），不能继续硬编码 720p。
+ */
+export const AIRONGCE_VIDEO_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   {
     id: "Seedance 2.0",
     label: "Seedance 2.0（4–15 秒，480p/720p/1080p）",
-    hint: "画质优先；支持参考图与首尾帧，最长 15 秒。",
+    hint: "画质优先；支持参考图与首尾帧，最长 15 秒；分辨率 854x480 / 1280x720 / 1920x1080。",
     minDurationSec: 4,
     maxDurationSec: 15,
+    resolutions: ["854x480", "1280x720", "1920x1080"],
+    defaultResolution: "1280x720",
   },
   {
     id: "seedance2.0-fast",
     label: "Seedance 2.0 Fast（4–15 秒，480p/720p）",
-    hint: "兼顾速度与质量；不支持 1080p，最长 15 秒。",
+    hint: "兼顾速度与质量；最长 15 秒；分辨率 854x480 / 1280x720。",
     minDurationSec: 4,
     maxDurationSec: 15,
+    resolutions: ["854x480", "1280x720"],
+    defaultResolution: "1280x720",
   },
   {
     id: "seedance2.0-mini",
     label: "Seedance 2.0 Mini（4–15 秒，480p/720p）",
-    hint: "最便宜的批量档；不支持 1080p，最长 15 秒。",
+    hint: "最便宜的批量档；最长 15 秒；分辨率 854x480 / 1280x720。",
     minDurationSec: 4,
     maxDurationSec: 15,
+    resolutions: ["854x480", "1280x720"],
+    defaultResolution: "1280x720",
   },
   {
     id: "seedance2.5",
     label: "Seedance 2.5（4–30 秒，480p/720p/1080p）",
-    hint: "最长 30 秒，编辑/续写能力更强；支持 1080p。",
+    hint: "最长 30 秒，编辑/续写能力更强；分辨率 854x480 / 1280x720 / 1920x1080。",
     minDurationSec: 4,
     maxDurationSec: 30,
+    resolutions: ["854x480", "1280x720", "1920x1080"],
+    defaultResolution: "1280x720",
+  },
+  {
+    id: "MiniMax-H3",
+    label: "MiniMax H3（4–15 秒，768p/2K）",
+    hint: "全模态模型，支持文/图生视频与原生音频；分辨率 1366x768 / 2560x1440，比例 16:9。",
+    minDurationSec: 4,
+    maxDurationSec: 15,
+    resolutions: ["1366x768", "2560x1440"],
+    defaultResolution: "1366x768",
+    defaultRatio: "16:9",
   },
 ] as const;
 
@@ -158,6 +185,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     protocol: "auto",
     baseUrl: DASHSCOPE_VIDEO_BASE_URL,
     model: "wan3.0-video",
+    resolution: "",
     editModel: "wan2.7-videoedit",
     submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
     pollPath: DASHSCOPE_VIDEO_POLL_PATH,
@@ -255,6 +283,7 @@ export type VideoGenChannelFields = Pick<
   | "protocol"
   | "baseUrl"
   | "model"
+  | "resolution"
   | "editModel"
   | "submitPath"
   | "pollPath"
@@ -286,6 +315,7 @@ const BAILIAN_WAN3_FIELDS: VideoGenChannelFields = {
   protocol: "dashscope",
   baseUrl: DASHSCOPE_VIDEO_BASE_URL,
   model: "wan3.0-video",
+  resolution: "",
   editModel: "wan2.7-videoedit",
   submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
   pollPath: DASHSCOPE_VIDEO_POLL_PATH,
@@ -301,6 +331,7 @@ const ONEAPI_LUMI_SEEDANCE_FIELDS: VideoGenChannelFields = {
   protocol: "seedance",
   baseUrl: ONEAPI_LUMI_VIDEO_BASE_URL,
   model: SEEDANCE_MODEL_OPTIONS[0]!.id,
+  resolution: "",
   editModel: "wan2.7-videoedit",
   submitPath: ONEAPI_LUMI_TASKS_PATH,
   pollPath: ONEAPI_LUMI_TASK_PATH,
@@ -310,12 +341,13 @@ const ONEAPI_LUMI_SEEDANCE_FIELDS: VideoGenChannelFields = {
   resultPath: "content.video_url",
 };
 
-const AIRONGCE_SEEDANCE_FIELDS: VideoGenChannelFields = {
+const AIRONGCE_VIDEO_FIELDS: VideoGenChannelFields = {
   channel: "airongce-seedance",
   provider: "http",
   protocol: "airongce",
   baseUrl: AIRONGCE_VIDEO_BASE_URL,
-  model: AIRONGCE_SEEDANCE_MODEL_OPTIONS[2]!.id,
+  model: AIRONGCE_VIDEO_MODEL_OPTIONS.find((item) => item.id === "seedance2.0-mini")!.id,
+  resolution: "",
   editModel: "wan2.7-videoedit",
   submitPath: AIRONGCE_VIDEO_SUBMIT_PATH,
   pollPath: AIRONGCE_VIDEO_POLL_PATH,
@@ -359,15 +391,15 @@ export const VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] = [
   },
   {
     channel: "airongce-seedance",
-    label: "AIRONGCE · Seedance",
+    label: "AIRONGCE · Seedance / H3",
     description:
-      "AIRONGCE 聚合的 Seedance 2.5 / 2.0 / Fast / Mini；地址、路径、轮询参数已预置，只需填 API Key 并选择模型。接口地址和协议可在下方手动覆盖；平台只接受公网 HTTPS 参考图，通过公网域名/IP 访问本控制台时会自动把角色/道具图转成签名链接。",
+      "AIRONGCE 聚合的 Seedance 2.5 / 2.0 / Fast / Mini 以及 MiniMax H3；地址、路径、轮询参数已预置，只需填 API Key 并选择模型。接口地址和协议可在下方手动覆盖；平台只接受公网 HTTPS 参考图，通过公网域名/IP 访问本控制台时会自动把角色/道具图转成签名链接。",
     apiKeyLabel: "AIRONGCE API 令牌",
     apiKeyHint: "在 AIRONGCE 控制台「令牌管理」创建，分组选 default，并确认账户余额充足。",
     editSupported: false,
     referenceImagesSupported: false,
-    models: AIRONGCE_SEEDANCE_MODEL_OPTIONS,
-    fields: AIRONGCE_SEEDANCE_FIELDS,
+    models: AIRONGCE_VIDEO_MODEL_OPTIONS,
+    fields: AIRONGCE_VIDEO_FIELDS,
   },
   {
     channel: "custom",
