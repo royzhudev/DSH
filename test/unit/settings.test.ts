@@ -202,13 +202,13 @@ test("SettingsStore 允许手动覆盖 AIRONGCE 的接口地址和协议，重�
       apiKey: "sk-airongce",
       baseUrl: "https://gateway.example.com/airongce",
       protocol: "generic",
-      resolution: "1920x1080",
+      resolution: "1280*720",
     },
   });
   assert.equal(config.videoGen.channel, "airongce-seedance");
   assert.equal(config.videoGen.baseUrl, "https://gateway.example.com/airongce");
   assert.equal(config.videoGen.protocol, "generic");
-  assert.equal(config.videoGen.resolution, "1920x1080");
+  assert.equal(config.videoGen.resolution, "1280*720");
   // 只覆盖地址/协议/分辨率，提交/查询路径仍由渠道预置。
   assert.equal(config.videoGen.submitPath, AIRONGCE_VIDEO_SUBMIT_PATH);
   assert.equal(config.videoGen.pollPath, AIRONGCE_VIDEO_POLL_PATH);
@@ -217,7 +217,7 @@ test("SettingsStore 允许手动覆盖 AIRONGCE 的接口地址和协议，重�
   assert.equal(reloaded.videoGen.channel, "airongce-seedance");
   assert.equal(reloaded.videoGen.baseUrl, "https://gateway.example.com/airongce");
   assert.equal(reloaded.videoGen.protocol, "generic");
-  assert.equal(reloaded.videoGen.resolution, "1920x1080");
+  assert.equal(reloaded.videoGen.resolution, "1280*720");
 
   // 切回百炼时恢复百炼预设，不能把手动地址带到另一个渠道。
   await store.update({ videoGen: { channel: "bailian-wan3", apiKey: null } });

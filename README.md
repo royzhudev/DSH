@@ -241,7 +241,7 @@ AIRONGCE · Seedance / H3（`protocol=airongce`）：
 POST https://one.airongce.com/v1/videos
 Authorization: Bearer <API_TOKEN>
 
-{"model": "seedance2.5", "prompt": "...", "duration": 5, "resolution": "1280x720", "ratio": "9:16", "images": ["https://..."]}
+{"model": "seedance2.5", "prompt": "...", "duration": 5, "resolution": "720*1280", "ratio": "9:16", "images": ["https://..."]}
 
 GET https://one.airongce.com/v1/videos/{task_id}
 → {"id": "task_xxx", "status": "SUCCESS"}
@@ -250,7 +250,7 @@ GET https://one.airongce.com/v1/videos/{task_id}/content
 Authorization: Bearer <API_TOKEN>
 ```
 
-支持 `Seedance 2.0`（4–15 秒、480p/720p/1080p）、`seedance2.0-fast` / `seedance2.0-mini`（4–15 秒、480p/720p）、`seedance2.5`（4–30 秒、480p/720p/1080p）和 `MiniMax-H3`（4–15 秒、1366x768/2560x1440、16:9），设置页可切换；选择 AIRONGCE 模型后会出现「分辨率（自动，可修改）」，默认按模型档位自动选择，也可手动选 `854x480` / `1280x720` / `1920x1080` / `1366x768` / `2560x1440` 中该模型支持的值。分辨率作为 `resolution` 像素值提交（例如 `1280x720`），不再写死 `720p`；H3 默认 `1366x768`。提交时 `images`（参考图）与 `first_frame_url`（首帧）互斥，程序有参考图时优先保证人物一致性；有首帧时比例用 `adaptive`，否则竖屏 `9:16`。查询状态为 `queued` / `NOT_START` / `SUBMITTED` / `IN_PROGRESS` / `SUCCESS` / `FAILURE`；成功后从 `/v1/videos/{id}/content` 下载，下载请求会带同一个 Bearer 令牌。按平台文档，`images`、首帧和参考视频都必须是**公网 HTTPS URL**，不接受 Base64，本地参考图会走与 One API Lumi 相同的签名公网链接，纯本机访问且未配置公网地址时按文字生成。
+支持 `Seedance 2.0`（4–15 秒）、`seedance2.0-fast` / `seedance2.0-mini`（4–15 秒）、`seedance2.5`（4–30 秒）和 `MiniMax-H3`（4–15 秒、1366x768/2560x1440、16:9），设置页可切换。Seedance 选择 AIRONGCE 后会出现「分辨率（自动，可修改）」，只能选平台接受的 `720*1280`（竖屏，默认）或 `1280*720`（横屏）；提示里的其他尺寸不要填，且必须用 `*` 而不是 `x`。H3 仍使用 `1366x768` / `2560x1440`。分辨率作为 `resolution` 参数提交，不再写死 `720p`；旧配置里的 `1280x720` 会自动回退到 `720*1280`。提交时 `images`（参考图）与 `first_frame_url`（首帧）互斥，程序有参考图时优先保证人物一致性；有首帧时比例用 `adaptive`，否则竖屏 `9:16`。查询状态为 `queued` / `NOT_START` / `SUBMITTED` / `IN_PROGRESS` / `SUCCESS` / `FAILURE`；成功后从 `/v1/videos/{id}/content` 下载，下载请求会带同一个 Bearer 令牌。按平台文档，`images`、首帧和参考视频都必须是**公网 HTTPS URL**，不接受 Base64，本地参考图会走与 One API Lumi 相同的签名公网链接，纯本机访问且未配置公网地址时按文字生成。
 
 > AIRONGCE 现在默认走 `https://one.airongce.com`，令牌通过 HTTPS 传输。旧配置里的 `http://175.6.32.68:8081` 会在加载时自动迁到新地址；设置页选中该渠道后也可以手动覆盖接口地址和协议。
 

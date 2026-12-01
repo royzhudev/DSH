@@ -1386,7 +1386,7 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
       baseUrl,
       apiKey: "air-token",
       model: "seedance2.5",
-      resolution: "1920x1080",
+      resolution: "1280*720",
       submitPath: "/v1/videos",
       pollPath: "/v1/videos/{id}",
       pollIntervalMs: 50,
@@ -1412,7 +1412,21 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     const body = submitted[0]!;
     assert.equal(body.model, "seedance2.5");
     assert.equal(body.duration, 30, "2.5 最长 30 秒，超长请求要收敛到上限");
-    assert.equal(body.resolution, "1920x1080");
+    assert.equal(body.resolution, "1280*720");
+    assert.equal(body.ratio, "16:9");
+    const legacy = new HttpVideoGenProvider(
+      { ...settings, resolution: "1280x720" },
+      silentLogger,
+    ) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: [],
+      ) => Record<string, unknown>;
+    };
+    const legacyBody = legacy.submitBody({ prompt: "旧配置的镜头", durationSec: 5 }, undefined, []);
+    assert.equal(legacyBody.resolution, "720*1280", "旧的 x 尺寸要回退到平台接受的竖屏格式");
+    assert.equal(legacyBody.ratio, "9:16");
     const h3 = new HttpVideoGenProvider(
       { ...settings, model: "MiniMax-H3" },
       silentLogger,
