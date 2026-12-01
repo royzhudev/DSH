@@ -172,7 +172,8 @@ test("SettingsStore 选中 AIRONGCE 渠道后只填 API Key，模型可切换并
   assert.equal(config.videoGen.protocol, "airongce");
   assert.equal(config.videoGen.baseUrl, AIRONGCE_VIDEO_BASE_URL);
   assert.equal(config.videoGen.model, "seedance2.0-mini");
-  assert.equal(config.videoGen.resolution, "");
+  assert.equal(config.videoGen.resolution, "720p");
+  assert.equal(config.videoGen.ratio, "9:16");
   assert.equal(config.videoGen.submitPath, AIRONGCE_VIDEO_SUBMIT_PATH);
   assert.equal(config.videoGen.pollPath, AIRONGCE_VIDEO_POLL_PATH);
   assert.equal(config.videoGen.resultPath, "");
@@ -202,13 +203,15 @@ test("SettingsStore 允许手动覆盖 AIRONGCE 的接口地址和协议，重�
       apiKey: "sk-airongce",
       baseUrl: "https://gateway.example.com/airongce",
       protocol: "generic",
-      resolution: "1080p",
+      resolution: "720p",
+      ratio: "16:9",
     },
   });
   assert.equal(config.videoGen.channel, "airongce-seedance");
   assert.equal(config.videoGen.baseUrl, "https://gateway.example.com/airongce");
   assert.equal(config.videoGen.protocol, "generic");
-  assert.equal(config.videoGen.resolution, "1080p");
+  assert.equal(config.videoGen.resolution, "720p");
+  assert.equal(config.videoGen.ratio, "16:9");
   // 只覆盖地址/协议/分辨率，提交/查询路径仍由渠道预置。
   assert.equal(config.videoGen.submitPath, AIRONGCE_VIDEO_SUBMIT_PATH);
   assert.equal(config.videoGen.pollPath, AIRONGCE_VIDEO_POLL_PATH);
@@ -217,7 +220,15 @@ test("SettingsStore 允许手动覆盖 AIRONGCE 的接口地址和协议，重�
   assert.equal(reloaded.videoGen.channel, "airongce-seedance");
   assert.equal(reloaded.videoGen.baseUrl, "https://gateway.example.com/airongce");
   assert.equal(reloaded.videoGen.protocol, "generic");
-  assert.equal(reloaded.videoGen.resolution, "1080p");
+  assert.equal(reloaded.videoGen.resolution, "720p");
+  assert.equal(reloaded.videoGen.ratio, "16:9");
+
+  // 旧版保存的像素值不在 Seedance 档位里，保存时要回退到 720p / 竖屏。
+  await store.update({
+    videoGen: { channel: "airongce-seedance", model: "seedance2.5", resolution: "1280x720", ratio: "" },
+  });
+  assert.equal(config.videoGen.resolution, "720p");
+  assert.equal(config.videoGen.ratio, "9:16");
 
   // 切回百炼时恢复百炼预设，不能把手动地址带到另一个渠道。
   await store.update({ videoGen: { channel: "bailian-wan3", apiKey: null } });

@@ -204,6 +204,7 @@ test(
     assert.match(scriptText, /id="videogen-auto-base-url"/);
     assert.match(scriptText, /id="videogen-auto-protocol"/);
     assert.match(scriptText, /id="videogen-resolution"/);
+    assert.match(scriptText, /id="videogen-ratio"/);
     assert.doesNotMatch(scriptText, /id="videogen-auto-base-url"[^>]*readonly/);
     assert.match(scriptText, /videogen-channel-model/);
     assert.match(scriptText, /videogen-model-select-wrap/);
@@ -228,7 +229,14 @@ test(
         videoGenChannels: Array<{
           channel: string;
           label: string;
-          models?: Array<{ id: string; label: string }>;
+          models?: Array<{
+            id: string;
+            label: string;
+            resolutions?: string[];
+            defaultResolution?: string;
+            ratios?: string[];
+            defaultRatio?: string;
+          }>;
           fields?: { model: string; protocol: string };
         }>;
         imageGen: { model: string; baseUrl: string; provider: string };
@@ -260,6 +268,11 @@ test(
     assert.equal(airongceChannel?.fields?.model, "seedance2.0-mini");
     assert.equal(airongceChannel?.fields?.protocol, "airongce");
     assert.equal(airongceChannel?.models?.length, 5);
+    const airongce25 = airongceChannel?.models?.find((item) => item.id === "seedance2.5");
+    assert.deepEqual(airongce25?.resolutions, ["480p", "720p", "1080p"]);
+    assert.equal(airongce25?.defaultResolution, "720p");
+    assert.deepEqual(airongce25?.ratios, ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"]);
+    assert.equal(airongce25?.defaultRatio, "9:16");
 
     const putResponse = await jsonRequest(request, `${app.url}/api/settings`, {
       script: { provider: "offline", model: "ui-model" },

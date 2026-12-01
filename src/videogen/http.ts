@@ -200,7 +200,7 @@ function httpFailureMessage(status: number, text: string, requestUrl = ""): stri
     hints.push("平台限流或并发已满，稍等再试；已提交的任务可在设置页继续查询，不要重复提交");
   }
   if (/duration|时长|seconds|秒/.test(lower)) hints.push("该模型可能不支持所填时长（百炼 Wan 常见 5 秒；Seedance 2.0 系列 4–15 秒、2.5 为 4–30 秒）");
-  if (/size|resolution|分辨率|像素|aspect/.test(lower)) hints.push("分辨率填 480p / 720p / 1080p；画面方向用 ratio（竖屏 9:16、横屏 16:9）控制");
+  if (/size|resolution|分辨率|像素|aspect/.test(lower)) hints.push("Seedance 分辨率应填 480p/720p/1080p，竖屏/横屏请用 ratio 选择 9:16 或 16:9");
   if (/reference|参考图/.test(lower)) hints.push("Datasonce Seedance 只接受 1 张参考图；已自动只发送第一张，多人造型请合并为一张设定图");
   if (/model/.test(lower)) hints.push("模型名称不被平台接受，核对模型名是否与服务商一致");
   if (/prompt|描述/.test(lower)) hints.push("描述可能触发了内容审核，换个说法再试");
@@ -436,15 +436,22 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       const minDuration = limits?.minDurationSec ?? 4;
       const maxDuration = limits?.maxDurationSec ?? 15;
       const duration = Math.min(maxDuration, Math.max(minDuration, Math.round(request.durationSec)));
-      // AIRONGCE 按像素分辨率计费；不同模型档位不同，不能统一写死 720p。
+      // Seedance 按分辨率档位计费；不同模型档位不同，不能统一写死 720p。
       const requestedResolution = this.settings.resolution.trim();
       const resolution =
         requestedResolution && limits?.resolutions?.includes(requestedResolution)
           ? requestedResolution
           : (limits?.defaultResolution ?? "720p");
-      const ratio =
-        limits?.defaultRatio ??
-        (image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO);
+      // Seedance 按官方文档用 480p/720p/1080p + ratio；H3 用像素分辨率 + 固定 16:9。
+      const requestedRatio = (this.settings.ratio ?? "").trim();
+      const ratio = limits?.ratios?.length
+        ? image && referenceImages.length === 0
+          ? "adaptive"
+          : requestedRatio && limits.ratios.includes(requestedRatio)
+            ? requestedRatio
+            : (limits.defaultRatio ?? this.DASHSCOPE_RATIO)
+        : (limits?.defaultRatio ??
+          (image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO));
       return {
         model,
         prompt: request.prompt,

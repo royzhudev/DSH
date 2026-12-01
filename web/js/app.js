@@ -3001,6 +3001,11 @@ async function renderSettings() {
               <select class="select" id="videogen-resolution"></select>
               <span class="hint" id="videogen-resolution-hint"></span>
             </div>
+            <div class="field" id="videogen-ratio-wrap" hidden>
+              <label for="videogen-ratio">画面比例</label>
+              <select class="select" id="videogen-ratio"></select>
+              <span class="hint" id="videogen-ratio-hint"></span>
+            </div>
             <div class="field">
               <label for="videogen-auto-base-url">接口地址（自动，可修改）</label>
               <input class="input" id="videogen-auto-base-url" placeholder="https://one.airongce.com/" />
@@ -3344,7 +3349,31 @@ async function renderSettings() {
     ].join("");
     select.value = selected;
     if (hint) {
-      hint.textContent = `平台按像素分辨率计费；可选 ${resolutions.join(" / ")}。`;
+      hint.textContent = `Seedance 按分辨率档位计费；可选 ${resolutions.join(" / ")}。`;
+    }
+  };
+  const updateVideoRatioOptions = (model, preferred = "") => {
+    const wrap = document.getElementById("videogen-ratio-wrap");
+    const select = document.getElementById("videogen-ratio");
+    const hint = document.getElementById("videogen-ratio-hint");
+    if (!wrap || !select) return;
+    const ratios = model?.ratios ?? [];
+    wrap.hidden = ratios.length === 0;
+    if (!ratios.length) {
+      select.innerHTML = "";
+      if (hint) hint.textContent = "";
+      return;
+    }
+    const labelOf = (value) =>
+      value === "9:16" ? "9:16（竖屏）" : value === "16:9" ? "16:9（横屏）" : value;
+    const selected = ratios.includes(preferred) ? preferred : "";
+    select.innerHTML = [
+      `<option value="">自动（${esc(model.defaultRatio ?? ratios[0])}）</option>`,
+      ...ratios.map((value) => `<option value="${attr(value)}">${esc(labelOf(value))}</option>`),
+    ].join("");
+    select.value = selected;
+    if (hint) {
+      hint.textContent = `默认 ${model.defaultRatio ?? ratios[0]}；可选 ${ratios.join(" / ")}。`;
     }
   };
   const syncVideoChannel = (channel, resetModel = false) => {
@@ -3399,6 +3428,10 @@ async function renderSettings() {
         selected,
         keepSavedOverrides ? s.videoGen.resolution : "",
       );
+      updateVideoRatioOptions(
+        selected,
+        keepSavedOverrides ? (s.videoGen.ratio ?? "") : "",
+      );
     } else {
       if (videoModelSelectWrap) videoModelSelectWrap.hidden = true;
       if (videoModelReadonlyWrap) videoModelReadonlyWrap.hidden = false;
@@ -3434,10 +3467,9 @@ async function renderSettings() {
     const channelModels =
       videoChannels.find((item) => item.channel === videoChannelSelect?.value)?.models ?? [];
     updateVideoModelHint(channelModels);
-    updateVideoResolutionOptions(
-      channelModels.find((item) => item.id === videoModelSelect.value),
-      "",
-    );
+    const selected = channelModels.find((item) => item.id === videoModelSelect.value);
+    updateVideoResolutionOptions(selected, "");
+    updateVideoRatioOptions(selected, "");
   });
   syncVideoChannel(s.videoGen.channel);
 
@@ -3561,6 +3593,7 @@ function collectSettings() {
     provider: value("videogen-provider"),
     model: value("videogen-model").trim(),
     resolution: videoUsesAutoFields ? value("videogen-resolution") : "",
+    ratio: videoUsesAutoFields ? value("videogen-ratio") : "",
     editModel: value("videogen-edit-model").trim() || "wan2.7-videoedit",
     baseUrl: value(
       videoUsesAutoFields ? "videogen-auto-base-url" : "videogen-base-url",

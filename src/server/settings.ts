@@ -171,6 +171,7 @@ interface RequestedVideoGenOverrides {
   baseUrl?: string;
   protocol?: string;
   resolution?: string;
+  ratio?: string;
 }
 
 /** 用户在下拉框旁手动改写的地址/协议；只从本次请求读取，不从旧配置回填。 */
@@ -189,7 +190,11 @@ function requestedVideoGenOverrides(patch: Record<string, unknown>): RequestedVi
     typeof videoGen.resolution === "string" && videoGen.resolution.trim()
       ? videoGen.resolution.trim()
       : undefined;
-  return { baseUrl, protocol, resolution };
+  const ratio =
+    typeof videoGen.ratio === "string" && videoGen.ratio.trim()
+      ? videoGen.ratio.trim()
+      : undefined;
+  return { baseUrl, protocol, resolution, ratio };
 }
 
 /** 把渠道的预置参数写进保存对象；API Key 与其他用户可调开关不受影响。 */
@@ -210,11 +215,23 @@ function applyVideoGenChannel(
   if (overrides.baseUrl) target.baseUrl = overrides.baseUrl;
   if (overrides.protocol) target.protocol = overrides.protocol;
   if (overrides.resolution) target.resolution = overrides.resolution;
+  if (overrides.ratio) target.ratio = overrides.ratio;
   // 同一渠道可选多个模型时，保留用户在下拉框里选的那个；非法值回退渠道默认模型。
   const models = videoGenChannelOption(channel)?.models;
+  let selected = models?.find((model) => model.id === String(target.model ?? "").trim());
   if (models && typeof requestedModel === "string") {
-    const selected = models.find((model) => model.id === requestedModel.trim());
+    selected = models.find((model) => model.id === requestedModel.trim()) ?? selected;
     if (selected) target.model = selected.id;
+  }
+  if (selected?.resolutions?.length) {
+    const allowed = selected.resolutions.some((item) => item === target.resolution);
+    if (!allowed) target.resolution = selected.defaultResolution ?? selected.resolutions[0]!;
+  }
+  if (selected?.ratios?.length) {
+    const allowed = selected.ratios.some((item) => item === target.ratio);
+    if (!allowed) target.ratio = selected.defaultRatio ?? selected.ratios[0]!;
+  } else if (selected?.defaultRatio) {
+    target.ratio = selected.defaultRatio;
   }
 }
 

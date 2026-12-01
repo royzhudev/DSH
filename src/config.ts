@@ -29,11 +29,13 @@ export interface VideoGenModelOption {
   hint: string;
   minDurationSec: number;
   maxDurationSec: number;
-  /** 平台接受的像素分辨率（如 1280x720）；留空时沿用渠道默认。 */
+  /** 平台接受的分辨率档位（如 720p）；留空时沿用渠道默认。 */
   resolutions?: readonly string[];
   /** 未单独选择分辨率时使用的默认值。 */
   defaultResolution?: string;
-  /** 默认输出比例；留空时按竖屏 9:16。 */
+  /** 可选输出比例；留空时由渠道/模型默认值决定。 */
+  ratios?: readonly string[];
+  /** 未单独选择比例时使用的默认值。 */
   defaultRatio?: string;
 }
 
@@ -69,46 +71,57 @@ export const SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   },
 ] as const;
 
+/** AIRONGCE Seedance 支持的比例；默认竖屏，横屏选 16:9。 */
+const AIRONGCE_SEEDANCE_RATIOS = ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"] as const;
+
 /**
- * AIRONGCE 视频模型。Seedance 以扁平字段提交；MiniMax-H3 走同一个 /v1/videos，
- * 但分辨率是像素值（1366x768 / 2560x1440），不能继续硬编码 720p。
+ * AIRONGCE 视频模型。Seedance 按官方文档提交 resolution=480p/720p/1080p + ratio；
+ * MiniMax-H3 走同一个 /v1/videos，但分辨率是像素值（1366x768 / 2560x1440），比例 16:9。
  */
 export const AIRONGCE_VIDEO_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   {
     id: "Seedance 2.0",
     label: "Seedance 2.0（4–15 秒，480p/720p/1080p）",
-    hint: "画质优先；支持参考图与首尾帧，最长 15 秒；分辨率 480p / 720p / 1080p，方向由 ratio 控制。",
+    hint: "画质优先；支持参考图与首尾帧，最长 15 秒；分辨率 480p/720p/1080p，默认竖屏 720p。",
     minDurationSec: 4,
     maxDurationSec: 15,
     resolutions: ["480p", "720p", "1080p"],
     defaultResolution: "720p",
+    ratios: AIRONGCE_SEEDANCE_RATIOS,
+    defaultRatio: "9:16",
   },
   {
     id: "seedance2.0-fast",
     label: "Seedance 2.0 Fast（4–15 秒，480p/720p）",
-    hint: "兼顾速度与质量；最长 15 秒；分辨率 480p / 720p，方向由 ratio 控制。",
+    hint: "兼顾速度与质量；最长 15 秒；分辨率 480p/720p，默认竖屏 720p。",
     minDurationSec: 4,
     maxDurationSec: 15,
     resolutions: ["480p", "720p"],
     defaultResolution: "720p",
+    ratios: AIRONGCE_SEEDANCE_RATIOS,
+    defaultRatio: "9:16",
   },
   {
     id: "seedance2.0-mini",
     label: "Seedance 2.0 Mini（4–15 秒，480p/720p）",
-    hint: "最便宜的批量档；最长 15 秒；分辨率 480p / 720p，方向由 ratio 控制。",
+    hint: "最便宜的批量档；最长 15 秒；分辨率 480p/720p，默认竖屏 720p。",
     minDurationSec: 4,
     maxDurationSec: 15,
     resolutions: ["480p", "720p"],
     defaultResolution: "720p",
+    ratios: AIRONGCE_SEEDANCE_RATIOS,
+    defaultRatio: "9:16",
   },
   {
     id: "seedance2.5",
     label: "Seedance 2.5（4–30 秒，480p/720p/1080p）",
-    hint: "最长 30 秒，编辑/续写能力更强；分辨率 480p / 720p / 1080p，方向由 ratio 控制。",
+    hint: "最长 30 秒，编辑/续写能力更强；分辨率 480p/720p/1080p，默认竖屏 720p。",
     minDurationSec: 4,
     maxDurationSec: 30,
     resolutions: ["480p", "720p", "1080p"],
     defaultResolution: "720p",
+    ratios: AIRONGCE_SEEDANCE_RATIOS,
+    defaultRatio: "9:16",
   },
   {
     id: "MiniMax-H3",
@@ -186,6 +199,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     baseUrl: DASHSCOPE_VIDEO_BASE_URL,
     model: "wan3.0-video",
     resolution: "",
+    ratio: "",
     editModel: "wan2.7-videoedit",
     submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
     pollPath: DASHSCOPE_VIDEO_POLL_PATH,
@@ -284,6 +298,7 @@ export type VideoGenChannelFields = Pick<
   | "baseUrl"
   | "model"
   | "resolution"
+  | "ratio"
   | "editModel"
   | "submitPath"
   | "pollPath"
@@ -348,6 +363,7 @@ const AIRONGCE_VIDEO_FIELDS: VideoGenChannelFields = {
   baseUrl: AIRONGCE_VIDEO_BASE_URL,
   model: AIRONGCE_VIDEO_MODEL_OPTIONS.find((item) => item.id === "seedance2.0-mini")!.id,
   resolution: "",
+  ratio: "9:16",
   editModel: "wan2.7-videoedit",
   submitPath: AIRONGCE_VIDEO_SUBMIT_PATH,
   pollPath: AIRONGCE_VIDEO_POLL_PATH,
