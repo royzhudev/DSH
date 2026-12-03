@@ -1339,6 +1339,76 @@ test("HTTP 视频：auto 协议识别 AIRONGCE 新旧地址", async () => {
   assert.equal(protocolOf("http://175.6.32.68:8081"), "airongce");
 });
 
+test("HTTP 视频：AIRONGCE 外部签名成片直链不携带 API 鉴权头", async () => {
+  const dir = await makeTempDir();
+  const clip = path.join(dir, "airongce-external.mp4");
+  await generateTestClip(clip, { durationSec: 1, size: "160x160" });
+  let externalAuthorization = "";
+  let externalContentType = "";
+  const external = http.createServer(async (req, res) => {
+    externalAuthorization = String(req.headers.authorization ?? "");
+    externalContentType = String(req.headers["content-type"] ?? "");
+    res.writeHead(200, { "content-type": "video/mp4" });
+    res.end(await fs.readFile(clip));
+  });
+  await new Promise<void>((resolve) => external.listen(0, "127.0.0.1", () => resolve()));
+  const externalAddress = external.address();
+  const externalPort = typeof externalAddress === "object" && externalAddress ? externalAddress.port : 0;
+  const signedUrl = `http://127.0.0.1:${externalPort}/signed-result.mp4?signature=abc`;
+  const api = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const send = (value: unknown) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(value));
+    };
+    if (req.method === "POST" && url.pathname === "/v1/videos") {
+      send({ id: "task-external", task_id: "task-external", status: "queued" });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/videos/task-external") {
+      send({
+        id: "task-external",
+        status: "completed",
+        output: { video_url: signedUrl },
+      });
+      return;
+    }
+    send({ error: { message: "not found" } });
+  });
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", () => resolve()));
+  const apiAddress = api.address();
+  const apiPort = typeof apiAddress === "object" && apiAddress ? apiAddress.port : 0;
+  try {
+    const settings = {
+      ...makeTestConfig(dir).videoGen,
+      channel: "airongce-seedance" as const,
+      provider: "http" as const,
+      protocol: "airongce" as const,
+      baseUrl: `http://127.0.0.1:${apiPort}`,
+      apiKey: "air-token",
+      model: "seedance2.5",
+      resolution: "720P",
+      ratio: "16:9",
+      submitPath: "/v1/videos",
+      pollPath: "/v1/videos/{id}",
+      pollIntervalMs: 50,
+      timeoutMs: 5_000,
+      clipDurationSec: 5,
+      resultPath: "",
+    };
+    const generated = await new HttpVideoGenProvider(settings, silentLogger).generate(
+      { prompt: "固定镜头，一棵树在微风中轻轻摇动", durationSec: 5 },
+      path.join(dir, "gen"),
+    );
+    assert.equal(generated.durationSec > 0.5, true);
+    assert.equal(externalAuthorization, "", "OSS 签名直链不能收到 Bearer 令牌，否则签名校验会 403");
+    assert.equal(externalContentType, "", "签名直链也不能收到 application/json");
+  } finally {
+    await new Promise<void>((resolve) => external.close(() => resolve()));
+    await new Promise<void>((resolve) => api.close(() => resolve()));
+  }
+});
+
 test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下载", async () => {
   const dir = await makeTempDir();
   const clip = path.join(dir, "airongce-clip.mp4");
@@ -1372,7 +1442,7 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
       res.end(await fs.readFile(clip));
       return;
     }
-    send({ error: { message: "not found" } }, 404);
+    send({ error: { message: "not found" } });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   const address = server.address();
