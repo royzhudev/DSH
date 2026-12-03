@@ -651,14 +651,28 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     });
   }
 
+  /** 判断成片地址是否是当前 API 的同源地址；外部 OSS/签名直链不能带 API 鉴权头。 */
+  private isSameOrigin(url: string): boolean {
+    try {
+      return new URL(url).origin === new URL(this.baseUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+
   private async download(url: string, outputDir: string, signal: AbortSignal): Promise<string> {
     const absolute = /^https?:\/\//i.test(url) ? url : new URL(url, `${this.baseUrl}/`).toString();
     let response: Response;
     try {
-      // AIRONGCE 的成片地址 /v1/videos/{id}/content 需要带同一个 Bearer 令牌。
+      // AIRONGCE 的 /v1/videos/{id}/content 需要同一个 Bearer 令牌；但平台返回的
+      // 成片常常是 OSS 签名直链，签名与请求头绑定，带 Authorization/JSON 头会被
+      // OSS 以 403 拒绝（任务已扣费却下载失败）。只对同源 API 地址加鉴权。
+      const sameOrigin = this.isSameOrigin(absolute);
       response = await this.fetchImpl(absolute, {
         signal,
-        ...(this.protocol() === "airongce" ? { headers: this.headers() } : {}),
+        ...(this.protocol() === "airongce" && sameOrigin && this.settings.apiKey
+          ? { headers: { authorization: `Bearer ${this.settings.apiKey}` } }
+          : {}),
       });
     } catch (error) {
       if (signal.aborted) throw abortReason(signal);
@@ -742,6 +756,15 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     if (error instanceof AppError && error.status < 500) return error;
     if (error instanceof AppError && error.code === "VIDEOGEN_TASK_FAILED") return error;
     if (error instanceof AppError && error.code === "VIDEOGEN_INVALID_VIDEO") return error;
+    if (error instanceof AppError && error.code === "VIDEOGEN_DOWNLOAD_FAILED") {
+      return new VideoGenPendingError({
+        message:
+          `画面生成已完成（任务 ${options.taskId ?? "未知"}），但下载成片失败：${error.message}。` +
+          "任务已经扣费，重新测试会复用该任务重试下载，不会重新提交或再次扣费。",
+        taskId: options.taskId,
+        submitted: true,
+      });
+    }
     // 任务已完成却找不到成片地址：属于确定的解析失败，再次轮询也不会变好。
     if (error instanceof AppError && error.code === "VIDEOGEN_INVALID_RESPONSE") return error;
     if (!options.submitted) {
