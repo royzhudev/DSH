@@ -1535,7 +1535,24 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
       { role: "character", name: "林小满", image: "https://cdn.example.com/lin.png" },
       { role: "character", name: "猪猪侠", image: "https://cdn.example.com/zhu.png" },
     ]);
-    assert.deepEqual(multiBody.images, ["https://cdn.example.com/lin.png"], "Seedance 只提交 1 张角色参考图");
+    assert.deepEqual(multiBody.images, [
+      "https://cdn.example.com/lin.png",
+      "https://cdn.example.com/zhu.png",
+      "https://cdn.example.com/prop.png",
+    ], "Seedance 应按角色优先提交多张参考图");
+    const overLimit = multi.submitBody({ prompt: "五个人在会议室", durationSec: 5 }, undefined, [
+      { role: "character", name: "角色1", image: "https://cdn.example.com/1.png" },
+      { role: "character", name: "角色2", image: "https://cdn.example.com/2.png" },
+      { role: "character", name: "角色3", image: "https://cdn.example.com/3.png" },
+      { role: "character", name: "角色4", image: "https://cdn.example.com/4.png" },
+      { role: "character", name: "角色5", image: "https://cdn.example.com/5.png" },
+    ]);
+    assert.deepEqual(overLimit.images, [
+      "https://cdn.example.com/1.png",
+      "https://cdn.example.com/2.png",
+      "https://cdn.example.com/3.png",
+      "https://cdn.example.com/4.png",
+    ], "Seedance 最多提交 4 张参考图");
     assert.equal("first_frame_url" in multiBody, false, "有参考图时不应再传首帧");
 
     const h3multi = new HttpVideoGenProvider(
