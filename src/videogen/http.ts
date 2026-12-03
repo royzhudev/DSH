@@ -493,7 +493,8 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         duration,
         resolution,
         ratio: image && selectedReferences.length === 0 ? "adaptive" : ratio,
-        metadata: { generate_audio: false },
+        // 配音模块关闭时请求模型原生音轨；开启 TTS 时关闭，避免两条声音叠加。
+        metadata: { generate_audio: request.generateAudio === true },
         // 单图参考和首帧互斥；有参考图时优先保证人物一致性。
         ...(selectedReferences.length > 0
           ? { images: [selectedReferences[0]!.image] }

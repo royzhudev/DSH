@@ -250,7 +250,7 @@ GET https://one.airongce.com/v1/videos/{task_id}/content
 Authorization: Bearer <API_TOKEN>
 ```
 
-AIRONGCE 只开放文档验证的三款模型：`seedance2.0-mini`（4–15 秒、480P/720P）、`seedance2.5`（4–30 秒、480P/720P/1080P）和 `MiniMax-H3`（4–15 秒、768P/2K）。Seedance 请求固定带 `prompt + duration + resolution + ratio + metadata.generate_audio=false`，默认 `720P`、`16:9`；设置页仍可按需选择分辨率和比例。Seedance 参考图最多 1 张，程序优先提交角色定妆照，其余角色靠提示词描述；旧配置里的像素尺寸会回退到 `720P`。
+AIRONGCE 只开放文档验证的三款模型：`seedance2.0-mini`（4–15 秒、480P/720P）、`seedance2.5`（4–30 秒、480P/720P/1080P）和 `MiniMax-H3`（4–15 秒、768P/2K）。Seedance 请求固定带 `prompt + duration + resolution + ratio + metadata.generate_audio`；配音模块关闭时传 `true` 让模型生成同期声，开启时传 `false` 避免与 TTS 叠加。默认 `720P`、`16:9`；设置页仍可按需选择分辨率和比例。Seedance 参考图最多 1 张，程序优先提交角色定妆照，其余角色靠提示词描述；旧配置里的像素尺寸会回退到 `720P`。
 
 H3 有两种请求形状，设置页用两个模型选项区分：`MiniMax-H3`（扁平 `duration + resolution + ratio`，支持参考图和首帧）和 `MiniMax-H3:tokease`（词易兼容，`seconds + size`，仅文字）。当前 AIRONGCE 网关实测 H3 扁平字段可用；H3 的 768P/2K 是价格档，不保证固定像素；扁平档比例支持 `16:9` / `9:16` / `1:1` / `4:3` / `3:4` / `21:9`，首帧场景自动用 `adaptive`。查询状态兼容 `queued` / `pending` / `not_start` / `submitted` / `in_progress` / `running` / `processing` / `completed` / `succeeded` / `success` / `failed` / `failure` / `cancelled` / `canceled` / `expired`；完成后优先使用返回的 `output.video_url`，如果是 OSS 等外部签名直链则**不带** Bearer 或 JSON 请求头（否则签名校验会 403）；只有同源 `/v1/videos/{id}/content` 才带 Bearer 令牌。取片失败时保留任务 ID，重试复用同一任务，不重新提交。参考素材必须是**公网 HTTPS URL**，不接受 Base64；本地角色图会走签名公网链接，纯本机访问且未配置公网地址时按文字生成。
 

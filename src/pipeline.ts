@@ -798,6 +798,8 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
               ...(firstFrame ? { image: firstFrame.file } : {}),
               ...(firstFrame?.url ? { imageUrl: firstFrame.url } : {}),
               ...(references.length > 0 ? { references } : {}),
+              // 配音关闭时让画面模型直接带同期声；开启时关闭原生音轨，避免与 TTS 重复。
+              ...(useTts ? {} : { generateAudio: true }),
             },
             path.join(jobDir, "generated"),
             signal,

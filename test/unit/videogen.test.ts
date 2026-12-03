@@ -1486,6 +1486,23 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     assert.equal(body.resolution, "1080P");
     assert.equal(body.ratio, "9:16");
     assert.deepEqual(body.metadata, { generate_audio: false });
+    const withNativeAudio = new HttpVideoGenProvider(settings, silentLogger) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number; generateAudio: boolean },
+        image: undefined,
+        references: [],
+      ) => Record<string, unknown>;
+    };
+    const nativeAudioBody = withNativeAudio.submitBody(
+      { prompt: "配音关闭时让模型带同期声", durationSec: 5, generateAudio: true },
+      undefined,
+      [],
+    );
+    assert.deepEqual(
+      nativeAudioBody.metadata,
+      { generate_audio: true },
+      "配音模块关闭时必须请求 Seedance 原生音轨，否则成片会静音",
+    );
     const legacy = new HttpVideoGenProvider(
       { ...settings, resolution: "1280*720", ratio: "" },
       silentLogger,

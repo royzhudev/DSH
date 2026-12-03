@@ -624,6 +624,7 @@ test(
       clip,
     ]);
     const prompts: string[] = [];
+    const audioFlags: Array<boolean | undefined> = [];
     let ttsCalls = 0;
     const ttsProvider = {
       name: "edge" as const,
@@ -636,8 +637,9 @@ test(
     const videoGenProvider = {
       name: "fake",
       model: "fake-video",
-      generate: async (request: { prompt: string }) => {
+      generate: async (request: { prompt: string; generateAudio?: boolean }) => {
         prompts.push(request.prompt);
+        audioFlags.push(request.generateAudio);
         return { file: clip, durationSec: 4, provider: "fake", model: "fake-video" };
       },
     };
@@ -652,6 +654,8 @@ test(
       assert.equal(ttsCalls, 0, "关闭配音后不应调用 TTS");
       assert.ok(prompts.length >= 2);
       assert.ok(prompts.every((prompt) => prompt.includes("同期声")), "画面提示词应要求模型生成同期声");
+      assert.ok(audioFlags.length >= 2, "每个分镜都应请求画面模型生成音轨");
+      assert.ok(audioFlags.every((flag) => flag === true), "关闭配音时必须向供应商请求原生音轨");
       assert.ok(result.segments.every((segment) => segment.audioSource === "video"));
       assert.ok(result.segments.every((segment) => segment.durationSec >= 3.5));
       assert.ok(result.segments.every((segment) => segment.subtitleCues > 0), "字幕应按分镜时长生成");

@@ -920,11 +920,19 @@ const pendingVideoTests = new Map<string, PendingVideoTest>();
 const inflightVideoTests = new Map<string, Promise<Record<string, unknown>>>();
 
 function settingsTestKey(
-  config: { videoGen: { baseUrl: string; model: string } },
+  config: { tts: { enabled: boolean }; videoGen: { baseUrl: string; model: string } },
   prompt: string,
   durationSec: number,
+  generateAudio: boolean,
 ): string {
-  return [config.videoGen.baseUrl, config.videoGen.model, durationSec, prompt].join("|");
+  // 音轨来源也是任务语义的一部分：切换配音开关后不能复用旧任务，否则会拿到静音成片。
+  return [
+    config.videoGen.baseUrl,
+    config.videoGen.model,
+    durationSec,
+    prompt,
+    generateAudio ? "native-audio" : "tts",
+  ].join("|");
 }
 
 async function runVideoTestOnce(
@@ -1051,7 +1059,8 @@ async function handleSettingsTest(
         status: 400,
       });
     }
-    const key = settingsTestKey(config, prompt, durationSec);
+    const generateAudio = !config.tts.enabled;
+    const key = settingsTestKey(config, prompt, durationSec, generateAudio);
     // 一次请求内最多等待 3 分钟；超时后任务通常仍在平台侧生成，继续复用而不是重新提交。
     const budgetMs = Math.min(config.videoGen.timeoutMs, 180_000);
     const explicitTaskId = (optionalString(body.resumeTaskId) ?? "").trim();
@@ -1065,7 +1074,11 @@ async function handleSettingsTest(
       try {
         const generated = resumeTaskId
           ? await provider.resume(resumeTaskId, outputDir, AbortSignal.timeout(budgetMs))
-          : await provider.generate({ prompt, durationSec }, outputDir, AbortSignal.timeout(budgetMs));
+          : await provider.generate(
+              { prompt, durationSec, generateAudio },
+              outputDir,
+              AbortSignal.timeout(budgetMs),
+            );
         pendingVideoTests.delete(key);
         await pruneSettingsTestVideos(outputDir);
         return {

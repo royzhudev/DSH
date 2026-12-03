@@ -493,6 +493,8 @@ export interface VideoGenRequest {
   imageUrl?: string;
   /** 角色/道具参考图，按出场顺序排列。 */
   references?: VideoGenReferenceImage[];
+  /** 要求画面模型直接生成音轨；配音模块关闭时为 true，开启时保持 false 以只用 TTS。 */
+  generateAudio?: boolean;
 }
 
 export interface GeneratedClip {
