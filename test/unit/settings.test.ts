@@ -173,6 +173,7 @@ test("SettingsStore 选中 AIRONGCE 渠道后只填 API Key，模型可切换并
   assert.equal(config.videoGen.baseUrl, AIRONGCE_VIDEO_BASE_URL);
   assert.equal(config.videoGen.model, "seedance2.0-mini");
   assert.equal(config.videoGen.resolution, "");
+  assert.equal(config.videoGen.ratio, "");
   assert.equal(config.videoGen.submitPath, AIRONGCE_VIDEO_SUBMIT_PATH);
   assert.equal(config.videoGen.pollPath, AIRONGCE_VIDEO_POLL_PATH);
   assert.equal(config.videoGen.resultPath, "");
@@ -180,20 +181,33 @@ test("SettingsStore 选中 AIRONGCE 渠道后只填 API Key，模型可切换并
   assert.equal(saved.videoGen.apiKeySet, true);
   const airongce = saved.videoGenChannels.find((item) => item.channel === "airongce-seedance");
   assert.equal(airongce?.fields?.protocol, "airongce");
-  assert.equal(airongce?.models?.length, 5);
+  assert.deepEqual(airongce?.models?.map((item) => item.id), [
+    "seedance2.0-mini",
+    "seedance2.5",
+    "MiniMax-H3",
+    "MiniMax-H3:tokease",
+  ]);
 
   await store.update({
-    videoGen: { channel: "airongce-seedance", model: "Seedance 2.0" },
+    videoGen: { channel: "airongce-seedance", model: "MiniMax-H3", resolution: "2K", ratio: "16:9" },
   });
-  assert.equal(config.videoGen.model, "Seedance 2.0");
+  assert.equal(config.videoGen.model, "MiniMax-H3");
+  assert.equal(config.videoGen.resolution, "2K");
+  assert.equal(config.videoGen.ratio, "16:9");
   const reloaded = loadConfig({ cwd: dir, env: {}, settingsPath: config.settingsFile });
   assert.equal(reloaded.videoGen.channel, "airongce-seedance");
-  assert.equal(reloaded.videoGen.model, "Seedance 2.0");
+  assert.equal(reloaded.videoGen.model, "MiniMax-H3");
+  assert.equal(reloaded.videoGen.resolution, "2K");
+  assert.equal(reloaded.videoGen.ratio, "16:9");
   assert.equal(reloaded.videoGen.protocol, "airongce");
   assert.equal(reloaded.videoGen.baseUrl, AIRONGCE_VIDEO_BASE_URL);
+
+  // 旧配置里已下线的模型自动回退到文档默认的 mini。
+  await store.update({ videoGen: { channel: "airongce-seedance", model: "Seedance 2.0" } });
+  assert.equal(config.videoGen.model, "seedance2.0-mini");
 });
 
-test("SettingsStore 允许手动覆盖 AIRONGCE 的接口地址和协议，重启后保留", async () => {
+test("SettingsStore 固定 AIRONGCE 接口地址、协议和路径，不接受手填覆盖", async () => {
   const dir = await makeTempDir();
   const { config, store } = await makeStore(dir);
   await store.update({
@@ -202,24 +216,26 @@ test("SettingsStore 允许手动覆盖 AIRONGCE 的接口地址和协议，重�
       apiKey: "sk-airongce",
       baseUrl: "https://gateway.example.com/airongce",
       protocol: "generic",
-      resolution: "1080p",
+      resolution: "1080P",
+      ratio: "9:16",
     },
   });
   assert.equal(config.videoGen.channel, "airongce-seedance");
-  assert.equal(config.videoGen.baseUrl, "https://gateway.example.com/airongce");
-  assert.equal(config.videoGen.protocol, "generic");
-  assert.equal(config.videoGen.resolution, "1080p");
-  // 只覆盖地址/协议/分辨率，提交/查询路径仍由渠道预置。
+  assert.equal(config.videoGen.baseUrl, AIRONGCE_VIDEO_BASE_URL);
+  assert.equal(config.videoGen.protocol, "airongce");
+  assert.equal(config.videoGen.resolution, "1080P");
+  assert.equal(config.videoGen.ratio, "9:16");
   assert.equal(config.videoGen.submitPath, AIRONGCE_VIDEO_SUBMIT_PATH);
   assert.equal(config.videoGen.pollPath, AIRONGCE_VIDEO_POLL_PATH);
 
   const reloaded = loadConfig({ cwd: dir, env: {}, settingsPath: config.settingsFile });
   assert.equal(reloaded.videoGen.channel, "airongce-seedance");
-  assert.equal(reloaded.videoGen.baseUrl, "https://gateway.example.com/airongce");
-  assert.equal(reloaded.videoGen.protocol, "generic");
-  assert.equal(reloaded.videoGen.resolution, "1080p");
+  assert.equal(reloaded.videoGen.baseUrl, AIRONGCE_VIDEO_BASE_URL);
+  assert.equal(reloaded.videoGen.protocol, "airongce");
+  assert.equal(reloaded.videoGen.resolution, "1080P");
+  assert.equal(reloaded.videoGen.ratio, "9:16");
 
-  // 切回百炼时恢复百炼预设，不能把手动地址带到另一个渠道。
+  // 切回百炼时恢复百炼预设。
   await store.update({ videoGen: { channel: "bailian-wan3", apiKey: null } });
   assert.equal(config.videoGen.baseUrl, "https://dashscope.aliyuncs.com");
   assert.equal(config.videoGen.protocol, "dashscope");

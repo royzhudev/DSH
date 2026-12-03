@@ -335,8 +335,10 @@ export interface VideoGenSettings {
   protocol: "auto" | "dashscope" | "generic" | "seedance" | "airongce";
   apiKey?: string;
   model: string;
-  /** AI 视频生成分辨率（像素值，如 1280x720）；留空时按模型默认。 */
+  /** AI 视频生成分辨率档位（Seedance 480P/720P/1080P，H3 768P/2K）；留空时按模型默认。 */
   resolution: string;
+  /** 画面比例（16:9、9:16 等）；留空时按模型默认。 */
+  ratio: string;
   /** 已生成分镜的局部编辑模型；默认 wan2.7-videoedit。 */
   editModel: string;
   /** 提交任务路径，默认 /v1/videos/generations。 */

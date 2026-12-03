@@ -2964,7 +2964,7 @@ async function renderSettings() {
 
       <section class="card settings-card">
         <div class="card-head">
-          <div><div class="card-title">AI 画面生成</div><div class="card-sub">选择模型渠道后只需填写 API Key；地址和协议可手动修改</div></div>
+          <div><div class="card-title">AI 画面生成</div><div class="card-sub">选择模型渠道后只需填写 API Key；AIRONGCE 地址/协议/路径固定，其他预设渠道可手动修改</div></div>
           <span class="pill ${s.videoGen.provider === "http" ? "pill-brand" : "pill-soft"}">${s.videoGen.provider === "http" ? (s.videoGen.apiKeySet ? "已启用" : "待填 API Key") : "未启用"}</span>
         </div>
         <div class="card-body">
@@ -2979,7 +2979,7 @@ async function renderSettings() {
             </div>
             <div class="field">
               <label>自动生成参数</label>
-              <span class="hint" id="videogen-auto-hint">选中渠道后模型、路径等参数自动生成；接口地址和协议可手动覆盖。</span>
+              <span class="hint" id="videogen-auto-hint">选中渠道后模型、路径等参数自动生成；AIRONGCE 地址/协议/路径固定，其他预设渠道可手动覆盖。</span>
             </div>
           </div>
           <div id="videogen-key-wrap" ${activeVideoChannel?.channel === "none" ? "hidden" : ""}>
@@ -3001,23 +3001,29 @@ async function renderSettings() {
               <select class="select" id="videogen-resolution"></select>
               <span class="hint" id="videogen-resolution-hint"></span>
             </div>
-            <div class="field">
+            <div class="field" id="videogen-ratio-wrap" hidden>
+              <label for="videogen-ratio">画面比例（自动，可修改）</label>
+              <select class="select" id="videogen-ratio"></select>
+              <span class="hint" id="videogen-ratio-hint"></span>
+            </div>
+            <div class="field" id="videogen-auto-base-wrap">
               <label for="videogen-auto-base-url">接口地址（自动，可修改）</label>
               <input class="input" id="videogen-auto-base-url" placeholder="https://one.airongce.com/" />
               <span class="hint">默认按渠道自动生成，可手动覆盖为自建网关地址。</span>
             </div>
-            <div class="field">
+            <div class="field" id="videogen-auto-protocol-wrap">
               <label for="videogen-auto-protocol">接口协议（自动，可修改）</label>
               <select class="select" id="videogen-auto-protocol">
                 ${options(VIDEO_PROTOCOL_OPTIONS, s.videoGen.protocol ?? "auto")}
               </select>
               <span class="hint">默认按渠道自动选择，可手动切换后保存。</span>
             </div>
-            <div class="field"><label>提交路径（自动）</label><input class="input" id="videogen-auto-submit-path" readonly /></div>
-            <div class="field"><label>查询路径（自动）</label><input class="input" id="videogen-auto-poll-path" readonly /></div>
-            <div class="field"><label>轮询 / 超时（自动）</label><input class="input" id="videogen-auto-timing" readonly /></div>
+            <div class="field" id="videogen-auto-submit-wrap"><label>提交路径（自动）</label><input class="input" id="videogen-auto-submit-path" readonly /></div>
+            <div class="field" id="videogen-auto-poll-wrap"><label>查询路径（自动）</label><input class="input" id="videogen-auto-poll-path" readonly /></div>
+            <div class="field" id="videogen-auto-timing-wrap"><label>轮询 / 超时（自动）</label><input class="input" id="videogen-auto-timing" readonly /></div>
           </div>
           <span class="hint" id="videogen-auto-result-hint"></span>
+          <span class="hint" id="videogen-airongce-auto-note" hidden>AIRONGCE 的接口地址、协议和提交/查询路径已固定，无需填写；只需选择模型，必要时调整分辨率/比例即可。</span>
           <div class="field" id="videogen-public-base-wrap" ${activeVideoChannel?.referenceImagesSupported === false ? "" : "hidden"}>
             <label for="videogen-public-base-url">公网素材地址 <span class="optional">通常不用填</span></label>
             <input class="input" id="videogen-public-base-url" value="${attr(s.videoGen.publicBaseUrl ?? "")}" placeholder="https://video.example.com" />
@@ -3344,7 +3350,31 @@ async function renderSettings() {
     ].join("");
     select.value = selected;
     if (hint) {
-      hint.textContent = `平台按像素分辨率计费；可选 ${resolutions.join(" / ")}。`;
+      hint.textContent = `平台分辨率档位；可选 ${resolutions.join(" / ")}。`;
+    }
+  };
+  const updateVideoRatioOptions = (model, preferred = "") => {
+    const wrap = document.getElementById("videogen-ratio-wrap");
+    const select = document.getElementById("videogen-ratio");
+    const hint = document.getElementById("videogen-ratio-hint");
+    if (!wrap || !select) return;
+    const ratios = model?.ratios ?? [];
+    wrap.hidden = ratios.length === 0;
+    if (!ratios.length) {
+      select.innerHTML = "";
+      if (hint) hint.textContent = "";
+      return;
+    }
+    const selected = ratios.includes(preferred) ? preferred : "";
+    select.innerHTML = [
+      `<option value="">自动（${esc(model.defaultRatio ?? ratios[0])}）</option>`,
+      ...ratios.map((value) => `<option value="${attr(value)}">${esc(value)}</option>`),
+    ].join("");
+    select.value = selected;
+    if (hint) {
+      hint.textContent = model?.h3Shape === "flat"
+        ? "H3 默认 16:9；竖屏成片可选 9:16。首帧参考会自动改用 adaptive。"
+        : "Seedance 默认 16:9；竖屏成片可选 9:16。首帧参考会自动改用 adaptive。";
     }
   };
   const syncVideoChannel = (channel, resetModel = false) => {
@@ -3356,6 +3386,22 @@ async function renderSettings() {
     if (videoKeyWrap) videoKeyWrap.hidden = channel === "none";
     if (videoAutoFields) videoAutoFields.hidden = !fields;
     if (videoAdvanced) videoAdvanced.hidden = channel !== "custom";
+    // AIRONGCE 文档要求固定入口；不再让用户填写地址、协议或提交/查询路径。
+    const airongceFixed = channel === "airongce-seedance";
+    for (const id of [
+      "videogen-auto-base-wrap",
+      "videogen-auto-protocol-wrap",
+      "videogen-auto-submit-wrap",
+      "videogen-auto-poll-wrap",
+      "videogen-auto-timing-wrap",
+    ]) {
+      const el = document.getElementById(id);
+      if (el) el.hidden = airongceFixed;
+    }
+    const airongceNote = document.getElementById("videogen-airongce-auto-note");
+    if (airongceNote) airongceNote.hidden = !airongceFixed;
+    const resultHint = document.getElementById("videogen-auto-result-hint");
+    if (resultHint) resultHint.hidden = airongceFixed;
     if (videoPublicBaseWrap) videoPublicBaseWrap.hidden = option?.referenceImagesSupported !== false;
     if (fields) {
       // 首次渲染保留已保存的手动覆盖；只有切换渠道（resetModel）才回到预设值。
@@ -3399,10 +3445,18 @@ async function renderSettings() {
         selected,
         keepSavedOverrides ? s.videoGen.resolution : "",
       );
+      updateVideoRatioOptions(
+        selected,
+        keepSavedOverrides ? s.videoGen.ratio : "",
+      );
     } else {
       if (videoModelSelectWrap) videoModelSelectWrap.hidden = true;
       if (videoModelReadonlyWrap) videoModelReadonlyWrap.hidden = false;
       if (fields) setVideoField("videogen-model", fields.model);
+      const resolutionWrap = document.getElementById("videogen-resolution-wrap");
+      const ratioWrap = document.getElementById("videogen-ratio-wrap");
+      if (resolutionWrap) resolutionWrap.hidden = true;
+      if (ratioWrap) ratioWrap.hidden = true;
     }
     const autoValues = {
       "videogen-auto-model": videoField("videogen-model"),
@@ -3416,8 +3470,7 @@ async function renderSettings() {
       const el = document.getElementById(id);
       if (el) el.value = value;
     }
-    const resultHint = document.getElementById("videogen-auto-result-hint");
-    if (resultHint) {
+    if (resultHint && !airongceFixed) {
       const resultPath = videoField("videogen-result-path");
       resultHint.textContent = `视频地址字段（自动）：${resultPath || "自动识别"}`;
     }
@@ -3434,10 +3487,9 @@ async function renderSettings() {
     const channelModels =
       videoChannels.find((item) => item.channel === videoChannelSelect?.value)?.models ?? [];
     updateVideoModelHint(channelModels);
-    updateVideoResolutionOptions(
-      channelModels.find((item) => item.id === videoModelSelect.value),
-      "",
-    );
+    const model = channelModels.find((item) => item.id === videoModelSelect.value);
+    updateVideoResolutionOptions(model, "");
+    updateVideoRatioOptions(model, "");
   });
   syncVideoChannel(s.videoGen.channel);
 
@@ -3561,6 +3613,7 @@ function collectSettings() {
     provider: value("videogen-provider"),
     model: value("videogen-model").trim(),
     resolution: videoUsesAutoFields ? value("videogen-resolution") : "",
+    ratio: videoUsesAutoFields ? value("videogen-ratio") : "",
     editModel: value("videogen-edit-model").trim() || "wan2.7-videoedit",
     baseUrl: value(
       videoUsesAutoFields ? "videogen-auto-base-url" : "videogen-base-url",
