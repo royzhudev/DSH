@@ -259,7 +259,7 @@ test(
     );
     assert.equal(airongceChannel?.fields?.model, "seedance2.0-mini");
     assert.equal(airongceChannel?.fields?.protocol, "airongce");
-    assert.equal(airongceChannel?.models?.length, 5);
+    assert.equal(airongceChannel?.models?.length, 4);
 
     const putResponse = await jsonRequest(request, `${app.url}/api/settings`, {
       script: { provider: "offline", model: "ui-model" },
@@ -333,7 +333,7 @@ test(
     assert.equal(channelSettings.settings.videoGen.protocol, "seedance");
     assert.equal(channelSettings.settings.videoGen.submitPath, "/api/v3/contents/generations/tasks");
 
-    // 预设渠道允许只覆盖接口地址/协议，其余参数仍按渠道自动生成。
+    // AIRONGCE 的地址/协议/路径固定；请求里带的手填值会被忽略。
     const overridePut = await jsonRequest(request, `${app.url}/api/settings`, {
       videoGen: {
         channel: "airongce-seedance",
@@ -348,8 +348,8 @@ test(
       };
     };
     assert.equal(overrideSettings.settings.videoGen.channel, "airongce-seedance");
-    assert.equal(overrideSettings.settings.videoGen.baseUrl, "https://gateway.example.com/airongce");
-    assert.equal(overrideSettings.settings.videoGen.protocol, "generic");
+    assert.equal(overrideSettings.settings.videoGen.baseUrl, "https://one.airongce.com");
+    assert.equal(overrideSettings.settings.videoGen.protocol, "airongce");
     assert.equal(overrideSettings.settings.videoGen.submitPath, "/v1/videos");
 
     const videoGenPut = await jsonRequest(request, `${app.url}/api/settings`, {

@@ -1386,7 +1386,8 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
       baseUrl,
       apiKey: "air-token",
       model: "seedance2.5",
-      resolution: "1080p",
+      resolution: "1080P",
+      ratio: "9:16",
       submitPath: "/v1/videos",
       pollPath: "/v1/videos/{id}",
       pollIntervalMs: 50,
@@ -1412,10 +1413,11 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     const body = submitted[0]!;
     assert.equal(body.model, "seedance2.5");
     assert.equal(body.duration, 30, "2.5 最长 30 秒，超长请求要收敛到上限");
-    assert.equal(body.resolution, "1080p");
+    assert.equal(body.resolution, "1080P");
     assert.equal(body.ratio, "9:16");
+    assert.deepEqual(body.metadata, { generate_audio: false });
     const legacy = new HttpVideoGenProvider(
-      { ...settings, resolution: "1280*720" },
+      { ...settings, resolution: "1280*720", ratio: "" },
       silentLogger,
     ) as unknown as {
       submitBody: (
@@ -1425,10 +1427,10 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
       ) => Record<string, unknown>;
     };
     const legacyBody = legacy.submitBody({ prompt: "旧配置的镜头", durationSec: 5 }, undefined, []);
-    assert.equal(legacyBody.resolution, "720p", "旧的像素尺寸要回退到文档里的 720p");
-    assert.equal(legacyBody.ratio, "9:16");
+    assert.equal(legacyBody.resolution, "720P", "旧的像素尺寸要回退到文档里的 720P");
+    assert.equal(legacyBody.ratio, "16:9", "未选比例时按文档默认 16:9");
     const h3 = new HttpVideoGenProvider(
-      { ...settings, model: "MiniMax-H3" },
+      { ...settings, model: "MiniMax-H3", ratio: "" },
       silentLogger,
     ) as unknown as {
       submitBody: (
@@ -1439,9 +1441,55 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     };
     const h3Body = h3.submitBody({ prompt: "一段带环境声的镜头", durationSec: 12 }, undefined, []);
     assert.equal(h3Body.model, "MiniMax-H3");
-    assert.equal(h3Body.resolution, "1366x768");
+    assert.equal(h3Body.resolution, "768P");
     assert.equal(h3Body.ratio, "16:9");
     assert.equal(h3Body.duration, 12);
+    assert.equal("metadata" in h3Body, false);
+
+    const multi = new HttpVideoGenProvider(settings, silentLogger) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: Array<{ role: string; name: string; image: string }>,
+      ) => Record<string, unknown>;
+    };
+    const multiBody = multi.submitBody({ prompt: "三个人在会议室", durationSec: 5 }, undefined, [
+      { role: "prop", name: "计算器", image: "https://cdn.example.com/prop.png" },
+      { role: "character", name: "林小满", image: "https://cdn.example.com/lin.png" },
+      { role: "character", name: "猪猪侠", image: "https://cdn.example.com/zhu.png" },
+    ]);
+    assert.deepEqual(multiBody.images, ["https://cdn.example.com/lin.png"], "Seedance 只提交 1 张角色参考图");
+    assert.equal("first_frame_url" in multiBody, false, "有参考图时不应再传首帧");
+
+    const h3multi = new HttpVideoGenProvider(
+      { ...settings, model: "MiniMax-H3", ratio: "" },
+      silentLogger,
+    ) as unknown as typeof multi;
+    const h3multiBody = h3multi.submitBody({ prompt: "三个人在会议室", durationSec: 5 }, undefined, [
+      { role: "character", name: "林小满", image: "https://cdn.example.com/lin.png" },
+      { role: "character", name: "猪猪侠", image: "https://cdn.example.com/zhu.png" },
+    ]);
+    assert.deepEqual(h3multiBody.images, [
+      "https://cdn.example.com/lin.png",
+      "https://cdn.example.com/zhu.png",
+    ], "H3 实测支持多张参考图");
+
+    const tokease = new HttpVideoGenProvider(
+      { ...settings, model: "MiniMax-H3:tokease" },
+      silentLogger,
+    ) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: [],
+      ) => Record<string, unknown>;
+    };
+    const tokeaseBody = tokease.submitBody({ prompt: "词易文字镜头", durationSec: 5 }, undefined, []);
+    assert.equal(tokeaseBody.model, "MiniMax-H3");
+    assert.equal(tokeaseBody.seconds, "5");
+    assert.equal(tokeaseBody.size, "768P");
+    assert.equal("metadata" in tokeaseBody, false);
+
     assert.deepEqual(body.images, ["https://cdn.example.com/ref.png"]);
     assert.equal("first_frame_url" in body, false, "有参考图时不应再传首帧");
     assert.equal(downloadedAuth.length, 1);

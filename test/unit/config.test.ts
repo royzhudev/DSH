@@ -258,9 +258,10 @@ test("loadConfig 把旧版 AIRONGCE HTTP 地址迁到 HTTPS，并识别新域名
         provider: "http",
         protocol: "airongce",
         baseUrl: "http://175.6.32.68:8081",
-        model: "seedance2.0-mini",
-        submitPath: "/v1/videos",
-        pollPath: "/v1/videos/{id}",
+        model: "seedance2.0-fast",
+        submitPath: "/custom/videos",
+        pollPath: "/custom/videos/{id}",
+        resultPath: "legacy.url",
         apiKey: "sk-airongce",
       },
     }),
@@ -269,6 +270,10 @@ test("loadConfig 把旧版 AIRONGCE HTTP 地址迁到 HTTPS，并识别新域名
   const config = loadConfig({ cwd: dir, env: {} });
   assert.equal(config.videoGen.channel, "airongce-seedance");
   assert.equal(config.videoGen.baseUrl, "https://one.airongce.com");
+  assert.equal(config.videoGen.model, "seedance2.0-mini", "已下线的 fast 模型要回退到 mini");
+  assert.equal(config.videoGen.submitPath, "/v1/videos");
+  assert.equal(config.videoGen.pollPath, "/v1/videos/{id}");
+  assert.equal(config.videoGen.resultPath, "");
 
   // 只填新域名和模型（没有显式 channel）时也要能推断为 AIRONGCE 渠道。
   await fs.writeFile(

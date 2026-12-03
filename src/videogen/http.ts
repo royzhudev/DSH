@@ -429,30 +429,74 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       };
     }
     if (this.protocol() === "airongce") {
-      // AIRONGCE 是扁平字段协议：images 与 first_frame_url 互斥，分辨率/时长按模型档位。
-      const model = this.settings.model.trim();
-      const limits = AIRONGCE_VIDEO_MODEL_OPTIONS.find((item) => item.id === model);
-      const minDuration = limits?.minDurationSec ?? 4;
-      const maxDuration = limits?.maxDurationSec ?? 15;
+      // AIRONGCE 只开放 seedance2.0-mini / seedance2.5 / MiniMax-H3（词易兼容为文字档）。
+      // 地址、提交/查询路径固定，模型档位与请求体由这里统一生成，设置页不再暴露技术参数。
+      const selected = AIRONGCE_VIDEO_MODEL_OPTIONS.find((item) => item.id === this.settings.model.trim());
+      const model = selected?.requestModel ?? this.settings.model.trim();
+      const minDuration = selected?.minDurationSec ?? 4;
+      const maxDuration = selected?.maxDurationSec ?? 15;
       const duration = Math.min(maxDuration, Math.max(minDuration, Math.round(request.durationSec)));
-      // AIRONGCE 按像素分辨率计费；不同模型档位不同，不能统一写死 720p。
-      const requestedResolution = this.settings.resolution.trim();
+      const requestedResolution = (this.settings.resolution ?? "").trim().toUpperCase();
       const resolution =
-        requestedResolution && limits?.resolutions?.includes(requestedResolution)
+        requestedResolution && selected?.resolutions?.includes(requestedResolution)
           ? requestedResolution
-          : (limits?.defaultResolution ?? "720p");
+          : (selected?.defaultResolution ?? "720P");
+      const requestedRatio = (this.settings.ratio ?? "").trim();
       const ratio =
-        limits?.defaultRatio ??
-        (image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO);
+        requestedRatio && selected?.ratios?.includes(requestedRatio)
+          ? requestedRatio
+          : (selected?.defaultRatio ?? "16:9");
+
+      // H3 · 词易兼容：历史正式环境使用 seconds/size 扁平字段，仅开放文字生成。
+      if (selected?.h3Shape === "tokease") {
+        if (referenceImages.length > 0 || image) {
+          this.logger.warn("MiniMax-H3 词易协议仅建议文字生成，已忽略参考图；需要参考图请改选 MiniMax-H3");
+        }
+        return { model, prompt: request.prompt, seconds: String(duration), size: resolution };
+      }
+
+      // H3 默认形状：当前 AIRONGCE 网关实测接受扁平 duration/resolution/ratio 和 images；
+      // 参考图最多 9 张（实测 2 张可用），不混入 Seedance 的 metadata。
+      if (selected?.h3Shape === "flat") {
+        const references = referenceImages.slice(0, 9);
+        return {
+          model,
+          prompt: request.prompt,
+          duration,
+          resolution,
+          ratio: image && references.length === 0 ? "adaptive" : ratio,
+          ...(references.length > 0
+            ? { images: references.map((reference) => reference.image) }
+            : image
+              ? { first_frame_url: image }
+              : {}),
+        };
+      }
+
+      // Seedance：文档要求 prompt + duration + resolution + ratio + metadata；参考图最多 1 张。
+      const maxReferences = 1;
+      const candidates = [
+        ...referenceImages.filter((reference) => reference.role === "character"),
+        ...referenceImages.filter((reference) => reference.role !== "character"),
+      ];
+      const selectedReferences = candidates.slice(0, maxReferences);
+      if (referenceImages.length > maxReferences) {
+        const kept = selectedReferences[0]?.name ?? "首张";
+        this.logger.warn(
+          `AIRONGCE Seedance 只支持 1 张参考图，已保留「${kept}」；` +
+            `其余 ${referenceImages.length - maxReferences} 张不会提交，避免平台返回 invalid_video_request`,
+        );
+      }
       return {
         model,
         prompt: request.prompt,
         duration,
         resolution,
-        ratio,
-        // 参考图优先保证人物一致性；有参考图就不再传首帧，避免平台报素材组合不合法。
-        ...(referenceImages.length > 0
-          ? { images: referenceImages.slice(0, 9).map((reference) => reference.image) }
+        ratio: image && selectedReferences.length === 0 ? "adaptive" : ratio,
+        metadata: { generate_audio: false },
+        // 单图参考和首帧互斥；有参考图时优先保证人物一致性。
+        ...(selectedReferences.length > 0
+          ? { images: [selectedReferences[0]!.image] }
           : image
             ? { first_frame_url: image }
             : {}),
