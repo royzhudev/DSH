@@ -1433,7 +1433,12 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     }
     if (req.method === "GET" && url.pathname === "/v1/videos/task-air") {
       polls += 1;
-      send({ id: "task-air", status: polls > 1 ? "SUCCESS" : "IN_PROGRESS" });
+      // 平台生成期间偶发 5xx 时，客户端必须继续查询同一个任务，而不是判定超时。
+      if (polls === 1) {
+        send({ error: { message: "temporarily unavailable" } }, 503);
+        return;
+      }
+      send({ id: "task-air", status: polls > 2 ? "SUCCESS" : "IN_PROGRESS" });
       return;
     }
     if (req.method === "GET" && url.pathname === "/v1/videos/task-air/content") {
@@ -1471,6 +1476,7 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
         prompt: "把视频中的天空调整为黄昏",
         durationSec: 40,
         imageUrl: "https://cdn.example.com/first.png",
+        generateAudio: true,
         references: [
           { role: "character", name: "林小满", file: "https://cdn.example.com/ref.png" },
         ],
@@ -1485,7 +1491,7 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     assert.equal(body.duration, 30, "2.5 最长 30 秒，超长请求要收敛到上限");
     assert.equal(body.resolution, "1080P");
     assert.equal(body.ratio, "9:16");
-    assert.deepEqual(body.metadata, { generate_audio: false });
+    assert.deepEqual(body.metadata, { generate_audio: true });
     const legacy = new HttpVideoGenProvider(
       { ...settings, resolution: "1280*720", ratio: "" },
       silentLogger,
@@ -1499,6 +1505,7 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     const legacyBody = legacy.submitBody({ prompt: "旧配置的镜头", durationSec: 5 }, undefined, []);
     assert.equal(legacyBody.resolution, "720P", "旧的像素尺寸要回退到文档里的 720P");
     assert.equal(legacyBody.ratio, "16:9", "未选比例时按文档默认 16:9");
+    assert.deepEqual(legacyBody.metadata, { generate_audio: false }, "开启配音时不应要求 Seedance 生成音轨");
     const h3 = new HttpVideoGenProvider(
       { ...settings, model: "MiniMax-H3", ratio: "" },
       silentLogger,
@@ -1562,6 +1569,7 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
 
     assert.deepEqual(body.images, ["https://cdn.example.com/ref.png"]);
     assert.equal("first_frame_url" in body, false, "有参考图时不应再传首帧");
+    assert.equal(polls, 3, "首次查询 503 后应继续查询并成功");
     assert.equal(downloadedAuth.length, 1);
     assert.equal(downloadedAuth[0], "Bearer air-token");
     assert.equal(await fs.stat(generated.file).then((stat) => stat.size > 0), true);

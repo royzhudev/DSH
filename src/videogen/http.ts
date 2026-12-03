@@ -9,6 +9,12 @@ import { ensureDir, sha256 } from "../util/fs.js";
 
 const SUCCESS_STATES = new Set(["succeeded", "success", "completed", "complete", "done", "finished"]);
 const FAILED_STATES = new Set(["failed", "failure", "error", "canceled", "cancelled", "expired"]);
+
+/** 查询任务时的临时错误：平台仍在生成，继续复用同一个任务，不重新提交。 */
+function isRetryablePollError(error: unknown): boolean {
+  if (!(error instanceof AppError) || error.code !== "VIDEOGEN_REQUEST_FAILED") return false;
+  return error.status === 408 || error.status === 429 || error.status >= 500;
+}
 const IMAGE_MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -493,7 +499,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         duration,
         resolution,
         ratio: image && selectedReferences.length === 0 ? "adaptive" : ratio,
-        metadata: { generate_audio: false },
+        metadata: { generate_audio: request.generateAudio === true },
         // 单图参考和首帧互斥；有参考图时优先保证人物一致性。
         ...(selectedReferences.length > 0
           ? { images: [selectedReferences[0]!.image] }
@@ -617,7 +623,18 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     let lastStatus = "";
     while (Date.now() < deadline) {
       if (signal.aborted) throw abortReason(signal);
-      const json = await this.requestJson(pollUrl, { method: "GET", headers: this.headers() }, signal);
+      let json: unknown;
+      try {
+        json = await this.requestJson(pollUrl, { method: "GET", headers: this.headers() }, signal);
+      } catch (error) {
+        if (signal.aborted) throw abortReason(signal);
+        // 文档要求查询遇到 5xx/429/408 时只重试 GET；任务可能已经生成，不能因此判超时。
+        if (!isRetryablePollError(error)) throw error;
+        lastStatus = `HTTP ${(error as AppError).status}`;
+        this.logger.warn(`查询画面生成任务 ${taskId} 暂时失败，继续查询同一个任务：${toErrorMessage(error)}`);
+        await sleep(this.settings.pollIntervalMs);
+        continue;
+      }
       const videoUrl = this.videoUrlOf(json);
       if (videoUrl) return videoUrl;
       const status = pickStatus(json);
@@ -690,6 +707,28 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     const buffer = Buffer.from(await response.arrayBuffer());
     if (buffer.length === 0) {
       throw new AppError("生成视频为空文件", { code: "VIDEOGEN_DOWNLOAD_FAILED", status: 502 });
+    }
+    if (this.protocol() === "airongce") {
+      const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+      if (mediaType && !mediaType.startsWith("video/") && mediaType !== "application/octet-stream") {
+        throw new AppError(`下载生成视频失败：服务返回了 ${mediaType}，不是视频`, {
+          code: "VIDEOGEN_DOWNLOAD_FAILED",
+          status: 502,
+        });
+      }
+      if (buffer.length < 12 || buffer.subarray(4, 8).toString("ascii") !== "ftyp") {
+        throw new AppError("下载生成视频失败：返回内容不是 MP4", {
+          code: "VIDEOGEN_DOWNLOAD_FAILED",
+          status: 502,
+        });
+      }
+      const expected = response.headers.get("content-length");
+      if (expected && Number(expected) !== buffer.length) {
+        throw new AppError("下载生成视频失败：文件不完整", {
+          code: "VIDEOGEN_DOWNLOAD_FAILED",
+          status: 502,
+        });
+      }
     }
     await ensureDir(outputDir);
     const file = path.join(outputDir, `${sha256(`${absolute}:${Date.now()}`).slice(0, 16)}.mp4`);

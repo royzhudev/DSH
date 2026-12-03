@@ -78,7 +78,7 @@ node dist/cli.js create --topic "城市夜景"
 - 角色库可以试听音色：音色下拉按设置里当前供应商/模型列出（Edge / OpenAI / ElevenLabs / 百炼 qwen-tts / CosyVoice / MiniMax），选好点「试听」，用该角色设定合成一句示例台词；试听不改设置、不落任务，失败会在按钮下方显示具体原因。角色设定里选的音色会真正用于成片：对话配音按说话人分别用各自的音色合成（Edge/OpenAI/百炼/ElevenLabs 都支持）。
 - 配音逐句合成：每个说话人一个音色（Edge voice）。角色库里可以给角色指定音色；没指定时按角色描述自动匹配——描述里写了性别/年龄（如「25 岁女性，齐肩短发」「45 岁男性，声音低沉」）就从对应听感的音色里挑，同一个角色每次生成结果稳定，并尽量避开旁白和其他角色的音色；描述里读不出特征时退回按名字稳定分配。
 - 语速跟着人物设定微调（年长角色慢一点、年轻角色快一点）；音高也随年龄微调（年长压低、年轻略提高），喊叫/耳语台词自动加减音量；多句拼接时逐句做响度归一（EBU R128），避免男声/女声混在一起时一句大一句小。
-- 配音总开关：设置页「配音」里默认启用，走 TTS 阶段按角色合成，再与画面对齐；关闭后完全不调用配音模型，改为在画面提示词里要求 AI 视频模型直接生成角色台词同期声。此时成片保留模型返回的音轨（源视频没有音轨就补静音），分镜时长以模型成片为准，口型同步自动跳过。需要画面模型本身支持音频。
+- 配音总开关：设置页「配音」里默认启用，走 TTS 阶段按角色合成，再与画面对齐；关闭后完全不调用配音模型，改为在画面提示词里要求 AI 视频模型直接生成角色台词同期声；AIRONGCE Seedance 同时提交 `metadata.generate_audio=true`，H3 本身自带音轨。此时成片保留模型返回的音轨（源视频没有音轨就补静音），分镜时长以模型成片为准，口型同步自动跳过。需要画面模型本身支持音频。
 - 每句配音的时间轴是真实时长，多句按顺序拼接成该分镜的音轨，再接画面。
 - 非 Edge 供应商不支持切换音色时，仍逐句合成，字幕保留说话人；静音占位仅用于演示/测试。
 - Edge 是免费基础音色；要更接近短剧演员的自然表演，可在设置里换成 OpenAI 兼容 TTS（如 `gpt-4o-mini-tts`），系统会为每个角色分配不同音色，并按角色设定传 `instructions` 表演提示（口语化、停顿起伏、不要朗读腔）。
@@ -241,7 +241,7 @@ AIRONGCE · Seedance / H3（`protocol=airongce`）：
 POST https://one.airongce.com/v1/videos
 Authorization: Bearer <API_TOKEN>
 
-{"model": "seedance2.5", "prompt": "...", "duration": 5, "resolution": "720P", "ratio": "16:9", "images": ["https://..."], "metadata": {"generate_audio": false}}
+{"model": "seedance2.5", "prompt": "...", "duration": 5, "resolution": "720P", "ratio": "16:9", "images": ["https://..."], "metadata": {"generate_audio": true}}
 
 GET https://one.airongce.com/v1/videos/{task_id}
 → {"id": "task_xxx", "status": "SUCCESS"}
@@ -250,9 +250,9 @@ GET https://one.airongce.com/v1/videos/{task_id}/content
 Authorization: Bearer <API_TOKEN>
 ```
 
-AIRONGCE 只开放文档验证的三款模型：`seedance2.0-mini`（4–15 秒、480P/720P）、`seedance2.5`（4–30 秒、480P/720P/1080P）和 `MiniMax-H3`（4–15 秒、768P/2K）。Seedance 请求固定带 `prompt + duration + resolution + ratio + metadata.generate_audio=false`，默认 `720P`、`16:9`；设置页仍可按需选择分辨率和比例。Seedance 参考图最多 1 张，程序优先提交角色定妆照，其余角色靠提示词描述；旧配置里的像素尺寸会回退到 `720P`。
+AIRONGCE 只开放文档验证的三款模型：`seedance2.0-mini`（4–15 秒、480P/720P）、`seedance2.5`（4–30 秒、480P/720P/1080P）和 `MiniMax-H3`（4–15 秒、768P/2K）。Seedance 请求带 `prompt + duration + resolution + ratio + metadata.generate_audio`，其中 `generate_audio` 跟随配音总开关：关闭配音时为 `true`（让 Seedance 直接生成同期声），开启配音时为 `false`（音轨交给 TTS）。默认 `720P`、`16:9`；设置页仍可按需选择分辨率和比例。Seedance 参考图最多 1 张，程序优先提交角色定妆照，其余角色靠提示词描述；旧配置里的像素尺寸会回退到 `720P`。
 
-H3 有两种请求形状，设置页用两个模型选项区分：`MiniMax-H3`（扁平 `duration + resolution + ratio`，支持参考图和首帧）和 `MiniMax-H3:tokease`（词易兼容，`seconds + size`，仅文字）。当前 AIRONGCE 网关实测 H3 扁平字段可用；H3 的 768P/2K 是价格档，不保证固定像素；扁平档比例支持 `16:9` / `9:16` / `1:1` / `4:3` / `3:4` / `21:9`，首帧场景自动用 `adaptive`。查询状态兼容 `queued` / `pending` / `not_start` / `submitted` / `in_progress` / `running` / `processing` / `completed` / `succeeded` / `success` / `failed` / `failure` / `cancelled` / `canceled` / `expired`；完成后优先使用返回的 `output.video_url`，如果是 OSS 等外部签名直链则**不带** Bearer 或 JSON 请求头（否则签名校验会 403）；只有同源 `/v1/videos/{id}/content` 才带 Bearer 令牌。取片失败时保留任务 ID，重试复用同一任务，不重新提交。参考素材必须是**公网 HTTPS URL**，不接受 Base64；本地角色图会走签名公网链接，纯本机访问且未配置公网地址时按文字生成。
+H3 有两种请求形状，设置页用两个模型选项区分：`MiniMax-H3`（扁平 `duration + resolution + ratio`，支持参考图和首帧）和 `MiniMax-H3:tokease`（词易兼容，`seconds + size`，仅文字）。当前 AIRONGCE 网关实测 H3 扁平字段可用；H3 的 768P/2K 是价格档，不保证固定像素；扁平档比例支持 `16:9` / `9:16` / `1:1` / `4:3` / `3:4` / `21:9`，首帧场景自动用 `adaptive`。查询状态兼容 `queued` / `pending` / `not_start` / `submitted` / `in_progress` / `running` / `processing` / `completed` / `succeeded` / `success` / `failed` / `failure` / `cancelled` / `canceled` / `expired`；查询遇到 5xx/429/408 会继续轮询同一个任务，不会重新提交或重复扣费。完成后优先使用返回的 `output.video_url`，如果是 OSS 等外部签名直链则**不带** Bearer 或 JSON 请求头（否则签名校验会 403）；只有同源 `/v1/videos/{id}/content` 才带 Bearer 令牌，并校验内容类型、MP4 头和文件长度。取片失败时保留任务 ID，重试复用同一任务，不重新提交。参考素材必须是**公网 HTTPS URL**，不接受 Base64；本地角色图会走签名公网链接，纯本机访问且未配置公网地址时按文字生成。
 
 > AIRONGCE 固定走 `https://one.airongce.com`，令牌通过 HTTPS 传输。旧配置里的 `http://175.6.32.68:8081`、手填地址/路径或已下线的 Seedance 2.0/Fast 会在加载时自动迁到新入口和受支持模型。
 

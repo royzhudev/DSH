@@ -798,6 +798,8 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
               ...(firstFrame ? { image: firstFrame.file } : {}),
               ...(firstFrame?.url ? { imageUrl: firstFrame.url } : {}),
               ...(references.length > 0 ? { references } : {}),
+              // 配音关闭时要求 Seedance 直接产出同期声；开启时由 TTS 提供音轨。
+              generateAudio: !useTts,
             },
             path.join(jobDir, "generated"),
             signal,
