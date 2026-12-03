@@ -252,7 +252,7 @@ Authorization: Bearer <API_TOKEN>
 
 AIRONGCE 只开放文档验证的三款模型：`seedance2.0-mini`（4–15 秒、480P/720P）、`seedance2.5`（4–30 秒、480P/720P/1080P）和 `MiniMax-H3`（4–15 秒、768P/2K）。Seedance 请求固定带 `prompt + duration + resolution + ratio + metadata.generate_audio=false`，默认 `720P`、`16:9`；设置页仍可按需选择分辨率和比例。Seedance 参考图最多 1 张，程序优先提交角色定妆照，其余角色靠提示词描述；旧配置里的像素尺寸会回退到 `720P`。
 
-H3 有两种请求形状，设置页用两个模型选项区分：`MiniMax-H3`（扁平 `duration + resolution + ratio`，支持参考图和首帧）和 `MiniMax-H3:tokease`（词易兼容，`seconds + size`，仅文字）。当前 AIRONGCE 网关实测 H3 扁平字段可用；H3 的 768P/2K 是价格档，不保证固定像素；扁平档比例支持 `16:9` / `9:16` / `1:1` / `4:3` / `3:4` / `21:9`，首帧场景自动用 `adaptive`。查询状态兼容 `queued` / `pending` / `not_start` / `submitted` / `in_progress` / `running` / `processing` / `completed` / `succeeded` / `success` / `failed` / `failure` / `cancelled` / `canceled` / `expired`；完成后统一从 `/v1/videos/{id}/content` 带 Bearer 令牌下载，不依赖结果 URL 字段。参考素材必须是**公网 HTTPS URL**，不接受 Base64；本地角色图会走签名公网链接，纯本机访问且未配置公网地址时按文字生成。
+H3 有两种请求形状，设置页用两个模型选项区分：`MiniMax-H3`（扁平 `duration + resolution + ratio`，支持参考图和首帧）和 `MiniMax-H3:tokease`（词易兼容，`seconds + size`，仅文字）。当前 AIRONGCE 网关实测 H3 扁平字段可用；H3 的 768P/2K 是价格档，不保证固定像素；扁平档比例支持 `16:9` / `9:16` / `1:1` / `4:3` / `3:4` / `21:9`，首帧场景自动用 `adaptive`。查询状态兼容 `queued` / `pending` / `not_start` / `submitted` / `in_progress` / `running` / `processing` / `completed` / `succeeded` / `success` / `failed` / `failure` / `cancelled` / `canceled` / `expired`；查询遇到 5xx/429/408 会继续轮询同一个任务，不会重新提交或重复扣费。完成后统一从 `/v1/videos/{id}/content` 带 Bearer 令牌下载，并校验内容类型、MP4 头和文件长度，不依赖结果 URL 字段。参考素材必须是**公网 HTTPS URL**，不接受 Base64；本地角色图会走签名公网链接，纯本机访问且未配置公网地址时按文字生成。
 
 > AIRONGCE 固定走 `https://one.airongce.com`，令牌通过 HTTPS 传输。旧配置里的 `http://175.6.32.68:8081`、手填地址/路径或已下线的 Seedance 2.0/Fast 会在加载时自动迁到新入口和受支持模型。
 

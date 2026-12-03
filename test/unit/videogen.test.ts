@@ -1363,7 +1363,12 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     }
     if (req.method === "GET" && url.pathname === "/v1/videos/task-air") {
       polls += 1;
-      send({ id: "task-air", status: polls > 1 ? "SUCCESS" : "IN_PROGRESS" });
+      // 平台生成期间偶发 5xx 时，客户端必须继续查询同一个任务，而不是判定超时。
+      if (polls === 1) {
+        send({ error: { message: "temporarily unavailable" } }, 503);
+        return;
+      }
+      send({ id: "task-air", status: polls > 2 ? "SUCCESS" : "IN_PROGRESS" });
       return;
     }
     if (req.method === "GET" && url.pathname === "/v1/videos/task-air/content") {
@@ -1492,6 +1497,7 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
 
     assert.deepEqual(body.images, ["https://cdn.example.com/ref.png"]);
     assert.equal("first_frame_url" in body, false, "有参考图时不应再传首帧");
+    assert.equal(polls, 3, "首次查询 503 后应继续查询并成功");
     assert.equal(downloadedAuth.length, 1);
     assert.equal(downloadedAuth[0], "Bearer air-token");
     assert.equal(await fs.stat(generated.file).then((stat) => stat.size > 0), true);
