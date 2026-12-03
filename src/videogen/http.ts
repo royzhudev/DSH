@@ -499,7 +499,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         duration,
         resolution,
         ratio: image && selectedReferences.length === 0 ? "adaptive" : ratio,
-        metadata: { generate_audio: false },
+        metadata: { generate_audio: request.generateAudio === true },
         // 单图参考和首帧互斥；有参考图时优先保证人物一致性。
         ...(selectedReferences.length > 0
           ? { images: [selectedReferences[0]!.image] }
