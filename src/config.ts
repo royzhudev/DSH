@@ -83,7 +83,7 @@ export const AIRONGCE_VIDEO_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   {
     id: "seedance2.0-mini",
     label: "Seedance 2.0 Mini（4–15 秒，480P/720P）",
-    hint: "文档推荐的批量档；单图参考，时长 4–15 秒，默认 720P/16:9，参考图最多 1 张。",
+    hint: "文档推荐的批量档；支持多张角色参考图，时长 4–15 秒，默认 720P/16:9，参考图最多 4 张。",
     minDurationSec: 4,
     maxDurationSec: 15,
     resolutions: ["480P", "720P"],
@@ -94,7 +94,7 @@ export const AIRONGCE_VIDEO_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
   {
     id: "seedance2.5",
     label: "Seedance 2.5（4–30 秒，480P/720P/1080P）",
-    hint: "文档推荐的长时长档；单图参考，4–30 秒，默认 720P/16:9，参考图最多 1 张。",
+    hint: "文档推荐的长时长档；支持多张角色参考图，4–30 秒，默认 720P/16:9，参考图最多 4 张。",
     minDurationSec: 4,
     maxDurationSec: 30,
     resolutions: ["480P", "720P", "1080P"],
@@ -406,7 +406,7 @@ export const VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] = [
     channel: "airongce-seedance",
     label: "AIRONGCE · Seedance / H3",
     description:
-      "AIRONGCE 仅开放 seedance2.0-mini、seedance2.5 和 MiniMax-H3；API 地址、协议、提交/查询路径、轮询参数全部固定，只需填 API Key 并选择模型。平台只接受公网 HTTPS 参考图；Seedance 参考图最多 1 张，H3 支持多张。",
+      "AIRONGCE 仅开放 seedance2.0-mini、seedance2.5 和 MiniMax-H3；API 地址、协议、提交/查询路径、轮询参数全部固定，只需填 API Key 并选择模型。平台只接受公网 HTTPS 参考图；Seedance 参考图最多 4 张，H3 支持多张。",
     apiKeyLabel: "AIRONGCE API 令牌",
     apiKeyHint: "在 AIRONGCE 控制台「令牌管理」创建，分组选 default，并确认账户余额充足。",
     editSupported: false,
