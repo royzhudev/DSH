@@ -479,18 +479,18 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         };
       }
 
-      // Seedance：文档要求 prompt + duration + resolution + ratio + metadata；参考图最多 1 张。
-      const maxReferences = 1;
+      // Seedance：文档要求 prompt + duration + resolution + ratio + metadata。
+      // 平台实际上接受多张 images；2.5 最多 30 张，2.0 系列最多 9 张。
+      const maxReferences = selected?.id === "seedance2.5" ? 30 : 9;
       const candidates = [
         ...referenceImages.filter((reference) => reference.role === "character"),
         ...referenceImages.filter((reference) => reference.role !== "character"),
       ];
       const selectedReferences = candidates.slice(0, maxReferences);
       if (referenceImages.length > maxReferences) {
-        const kept = selectedReferences[0]?.name ?? "首张";
         this.logger.warn(
-          `AIRONGCE Seedance 只支持 1 张参考图，已保留「${kept}」；` +
-            `其余 ${referenceImages.length - maxReferences} 张不会提交，避免平台返回 invalid_video_request`,
+          `AIRONGCE Seedance 最多提交 ${maxReferences} 张参考图，` +
+            `已忽略其余 ${referenceImages.length - maxReferences} 张，避免平台拒绝请求`,
         );
       }
       return {
@@ -500,9 +500,9 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         resolution,
         ratio: image && selectedReferences.length === 0 ? "adaptive" : ratio,
         metadata: { generate_audio: request.generateAudio === true },
-        // 单图参考和首帧互斥；有参考图时优先保证人物一致性。
+        // 首帧和参考图互斥；有参考图时优先保证人物一致性，按角色在前、道具在后提交。
         ...(selectedReferences.length > 0
-          ? { images: [selectedReferences[0]!.image] }
+          ? { images: selectedReferences.map((reference) => reference.image) }
           : image
             ? { first_frame_url: image }
             : {}),

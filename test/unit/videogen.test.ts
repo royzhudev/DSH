@@ -1535,8 +1535,34 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
       { role: "character", name: "林小满", image: "https://cdn.example.com/lin.png" },
       { role: "character", name: "猪猪侠", image: "https://cdn.example.com/zhu.png" },
     ]);
-    assert.deepEqual(multiBody.images, ["https://cdn.example.com/lin.png"], "Seedance 只提交 1 张角色参考图");
+    assert.deepEqual(
+      multiBody.images,
+      [
+        "https://cdn.example.com/lin.png",
+        "https://cdn.example.com/zhu.png",
+        "https://cdn.example.com/prop.png",
+      ],
+      "Seedance 2.5 应按角色在前、道具在后的顺序提交全部参考图",
+    );
     assert.equal("first_frame_url" in multiBody, false, "有参考图时不应再传首帧");
+    const miniMulti = new HttpVideoGenProvider(
+      { ...settings, model: "seedance2.0-mini", resolution: "720P" },
+      silentLogger,
+    ) as unknown as typeof multi;
+    const miniMultiBody = miniMulti.submitBody({ prompt: "三位角色同框", durationSec: 5 }, undefined, [
+      { role: "prop", name: "计算器", image: "https://cdn.example.com/prop.png" },
+      { role: "character", name: "林小满", image: "https://cdn.example.com/lin.png" },
+      { role: "character", name: "猪猪侠", image: "https://cdn.example.com/zhu.png" },
+    ]);
+    assert.deepEqual(
+      miniMultiBody.images,
+      [
+        "https://cdn.example.com/lin.png",
+        "https://cdn.example.com/zhu.png",
+        "https://cdn.example.com/prop.png",
+      ],
+      "Seedance 2.0 mini 也应提交全部角色参考图",
+    );
 
     const h3multi = new HttpVideoGenProvider(
       { ...settings, model: "MiniMax-H3", ratio: "" },
