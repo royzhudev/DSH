@@ -3127,10 +3127,7 @@ function platformCardHtml(platform, douyin) {
         ${app.mode !== "miniapp" && douyin?.authorized ? `<button class="btn btn-danger btn-sm" type="button" id="settings-disconnect-douyin">断开连接</button>` : ""}
       </div>
 
-      <div class="save-bar platform-save-bar">
-        <span class="save-state" id="platform-save-state">平台设置保存后立即生效</span>
-        <button class="btn btn-primary" id="save-platform-settings" type="button">保存平台设置</button>
-      </div>
+      <div class="settings-note" id="platform-save-hint">${icon("info", 16)}<span>邮件通道、注册开关与抖音凭证随页面底部「保存设置」一起保存，保存后立即生效。</span></div>
     </div>
   </section>`;
 }
@@ -3187,28 +3184,6 @@ function collectPlatformSettings() {
   };
 }
 
-async function savePlatformSettings() {
-  const button = document.getElementById("save-platform-settings");
-  if (!button) return;
-  button.disabled = true;
-  button.textContent = "保存中…";
-  try {
-    const data = await api("/api/settings/platform", {
-      method: "PUT",
-      body: collectPlatformSettings(),
-    });
-    state.platformSettings = data.settings;
-    toast("平台设置已保存", "success");
-    const scrollY = window.scrollY;
-    await renderSettings();
-    window.scrollTo(0, scrollY);
-  } catch (error) {
-    toast(error.message, "error");
-    button.disabled = false;
-    button.textContent = "保存平台设置";
-  }
-}
-
 async function sendMailTest() {
   const button = document.getElementById("mail-test-btn");
   const result = document.getElementById("mail-test-result");
@@ -3235,9 +3210,6 @@ async function sendMailTest() {
 }
 
 function bindPlatformSettings() {
-  document.getElementById("save-platform-settings")?.addEventListener("click", () => {
-    void savePlatformSettings();
-  });
   document.getElementById("mail-test-btn")?.addEventListener("click", () => {
     void sendMailTest();
   });
@@ -4048,12 +4020,22 @@ async function saveSettings() {
   button.disabled = true;
   button.innerHTML = `<span class="spinner"></span> 保存中…`;
   try {
+    // 管理员的页面里同时有平台设置卡片：一次「保存设置」必须把平台配置也写入，
+    // 否则只填了 SMTP 就点底部保存时，邮件通道的数据会被悄悄丢掉。
+    const platformCard = document.getElementById("platform-settings-card");
+    if (platformCard) {
+      const platformData = await api("/api/settings/platform", {
+        method: "PUT",
+        body: collectPlatformSettings(),
+      });
+      state.platformSettings = platformData.settings;
+    }
     const data = await api("/api/settings", { method: "PUT", body: collectSettings() });
     state.settings = data.settings;
     // 供应商/模型变了，角色库和创作页的音色下拉要重新按新模型拉取。
     voiceCatalogCache.clear();
     updateModelPill();
-    toast("设置已保存", "success");
+    toast(platformCard ? "设置已保存（含平台配置）" : "设置已保存", "success");
     const scrollY = window.scrollY;
     await renderSettings();
     window.scrollTo(0, scrollY);

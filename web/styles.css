@@ -1707,12 +1707,6 @@ svg {
   margin-top: -6px;
 }
 
-.platform-save-bar {
-  margin-top: 6px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-
 .settings-note {
   display: flex;
   gap: 10px;
