@@ -444,6 +444,31 @@ export class UserStore {
     return user;
   }
 
+  /** 用户自己修改密码：必须校验当前密码，新密码不能与旧密码相同。 */
+  async changeOwnPassword(id: string, currentPassword: string, nextPassword: unknown): Promise<UserView> {
+    await this.ensureLoaded();
+    const user = this.users.find((item) => item.id === id);
+    if (!user) throw new AppError("用户不存在", { code: "USER_NOT_FOUND", status: 404 });
+    if (user.disabled) {
+      throw new AppError("账号已被禁用，请联系管理员", { code: "USER_DISABLED", status: 403 });
+    }
+    if (typeof currentPassword !== "string" || !currentPassword) {
+      throw new AppError("请输入当前密码", { code: "CURRENT_PASSWORD_REQUIRED", status: 400 });
+    }
+    if (!(await verifyPassword(currentPassword, user.passwordHash))) {
+      throw new AppError("当前密码不正确", { code: "PASSWORD_INCORRECT", status: 400 });
+    }
+    const password = parsePassword(nextPassword);
+    if (password === currentPassword) {
+      throw new AppError("新密码不能与当前密码相同", { code: "PASSWORD_UNCHANGED", status: 400 });
+    }
+    user.passwordHash = await hashPassword(password);
+    user.updatedAt = new Date().toISOString();
+    await this.persist();
+    this.logger.info(`用户修改了自己的密码：${maskEmail(user.email ?? user.username)}`);
+    return toUserView(user);
+  }
+
   async update(id: string, patch: UpdateUserInput, actorId: string): Promise<UserView> {
     await this.ensureLoaded();
     const user = this.users.find((item) => item.id === id);

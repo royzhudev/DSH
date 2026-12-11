@@ -725,8 +725,9 @@ function apiIndex(config: AppConfig): Record<string, unknown> {
       mailTest: "POST /api/settings/mail/test {to}（管理员）",
       testSettings: "POST /api/settings/test {kind: script|tts|videogen|douyin}",
       users: "GET/POST /api/users（管理员）",
-      updateUser: "PATCH /api/users/:id（管理员）",
+      updateUser: "PATCH /api/users/:id（管理员，可重置密码）",
       deleteUser: "DELETE /api/users/:id（管理员）",
+      changeOwnPassword: "POST /api/me/password {currentPassword, password}",
       createVideo:
         "POST /api/videos {topic, story?, castIds?, targetDurationSec?, maxSegments?, voice?, ...}",
       listVideos: "GET /api/videos",
@@ -1988,7 +1989,20 @@ async function handleRequest(
   }
 
   if (pathname === "/api/users" && method === "GET") {
-    sendJson(res, 200, { users: await ctx.users.list() });
+    const users = await ctx.users.list();
+    // 管理员治理视图：顺带给出每个账号的任务数和已生成成片数，省得逐个账号点进去看。
+    sendJson(res, 200, {
+      users: users.map((user) => {
+        const jobs = ctx.jobs.list(user.id);
+        return {
+          ...user,
+          stats: {
+            jobs: jobs.length,
+            videos: jobs.filter((job) => job.state === "succeeded").length,
+          },
+        };
+      }),
+    });
     return;
   }
 
@@ -2004,6 +2018,19 @@ async function handleRequest(
   }
   if (userMatch && method === "DELETE") {
     await handleDeleteUser(req, res, ctx, userMatch[1]!, actor!);
+    return;
+  }
+
+  if (pathname === "/api/me/password" && method === "POST") {
+    assertSameOrigin(req);
+    const { user } = requireContext(ctx, "修改密码");
+    const body = await readJsonBody(req);
+    await ctx.users.changeOwnPassword(
+      user.id,
+      typeof body.currentPassword === "string" ? body.currentPassword : "",
+      body.password,
+    );
+    sendJson(res, 200, { ok: true });
     return;
   }
 

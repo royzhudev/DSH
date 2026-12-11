@@ -244,7 +244,7 @@ function parseRoute() {
   const raw = location.hash.replace(/^#\/?/, "");
   const parts = raw.split("/").filter(Boolean);
   if (parts[0] === "jobs" && parts[1]) return { name: "job", id: parts[1] };
-  if (["jobs", "cast", "materials", "publish", "settings"].includes(parts[0])) return { name: parts[0] };
+  if (["jobs", "cast", "materials", "publish", "settings", "account"].includes(parts[0])) return { name: parts[0] };
   return { name: "create" };
 }
 
@@ -256,7 +256,8 @@ async function render() {
   const route = parseRoute();
   state.route = route;
   const menu = route.name === "job" ? "jobs" : route.name;
-  if (!state.permissions.includes(menu)) {
+  // 账号页对任何已登录用户开放：没有菜单权限的成员也要能改自己的密码。
+  if (route.name !== "account" && !state.permissions.includes(menu)) {
     const first = MENU_KEYS.find((key) => state.permissions.includes(key));
     if (first) {
       if (location.hash !== `#/${first}`) location.hash = `#/${first}`;
@@ -275,6 +276,7 @@ async function render() {
     else if (route.name === "materials") await renderMaterials();
     else if (route.name === "publish") await renderPublish();
     else if (route.name === "settings") await renderSettings();
+    else if (route.name === "account") await renderAccount();
   } catch (error) {
     if (handleAuthError(error)) return;
     console.error(error);
@@ -595,6 +597,8 @@ function applySession() {
   const user = state.user;
   if (!user) return;
   for (const link of document.querySelectorAll("#nav a[data-nav]")) {
+    // 账号页不属于菜单权限，始终可见。
+    if (link.dataset.nav === "account") continue;
     link.hidden = !state.permissions.includes(link.dataset.nav);
   }
   const newVideo = document.getElementById("new-video-btn");
@@ -2780,11 +2784,12 @@ function userRowHtml(user) {
         ${isSelf ? `<span class="pill pill-soft">我</span>` : ""}
         ${user.disabled ? `<span class="pill pill-danger">已禁用</span>` : user.email && !user.emailVerified ? `<span class="pill pill-warning">邮箱未验证</span>` : ""}
       </div>
-      <div class="user-meta">@${esc(user.username)}${user.email ? ` · ${esc(user.email)}${user.emailVerified ? "" : "（未验证）"}` : ""} · ${user.role === "admin" ? "管理员" : "成员"} · 创建于 ${formatDate(user.createdAt)}${user.lastLoginAt ? ` · 最近登录 ${formatDate(user.lastLoginAt)}` : ""}</div>
+      <div class="user-meta">@${esc(user.username)}${user.email ? ` · ${esc(user.email)}${user.emailVerified ? "" : "（未验证）"}` : ""} · ${user.role === "admin" ? "管理员" : "成员"} · 视频 ${user.stats?.videos ?? 0} 个${user.stats?.jobs ? `（任务 ${user.stats.jobs} 个）` : ""} · 创建于 ${formatDate(user.createdAt)}${user.lastLoginAt ? ` · 最近登录 ${formatDate(user.lastLoginAt)}` : ""}</div>
       <div class="user-perms">${permissionChips(user)}</div>
     </div>
     <div class="user-actions">
       <button class="btn btn-ghost btn-sm" type="button" data-edit-user="${attr(user.id)}">编辑</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-reset-user="${attr(user.id)}">重置密码</button>
       <button class="btn btn-danger btn-sm" type="button" data-delete-user="${attr(user.id)}" ${isSelf ? "disabled" : ""}>删除</button>
     </div>
   </div>`;
@@ -2853,6 +2858,72 @@ function userDialogHtml() {
   </dialog>`;
 }
 
+function accountCardHtml() {
+  const user = state.user ?? {};
+  const identity = user.email
+    ? `${esc(user.email)}${user.emailVerified ? "" : "（邮箱未验证）"}`
+    : `@${esc(user.username ?? "")}`;
+  return `<section class="card settings-card" id="account-card">
+    <div class="card-head">
+      <div><div class="card-title">账号与密码</div><div class="card-sub">当前登录：${identity}；修改密码后当前登录保持，下次登录使用新密码</div></div>
+      <span class="pill pill-soft">${user.role === "admin" ? "管理员" : "成员"}</span>
+    </div>
+    <div class="card-body">
+      <div class="field-grid-3">
+        <div class="field"><label for="account-current-password">当前密码</label><input class="input" type="password" id="account-current-password" autocomplete="current-password" placeholder="当前登录密码" /></div>
+        <div class="field"><label for="account-new-password">新密码</label><input class="input" type="password" id="account-new-password" autocomplete="new-password" placeholder="至少 8 位" /></div>
+        <div class="field"><label for="account-confirm-password">确认新密码</label><input class="input" type="password" id="account-confirm-password" autocomplete="new-password" placeholder="再输入一次" /></div>
+      </div>
+      <div class="test-row">
+        <button class="btn btn-ghost btn-sm" type="button" id="change-password-btn">修改密码</button>
+        <span class="test-result" id="change-password-result">忘记密码可以在登录页用邮箱验证码重置</span>
+      </div>
+    </div>
+  </section>`;
+}
+
+function bindAccountCard() {
+  document.getElementById("change-password-btn")?.addEventListener("click", () => {
+    void changeOwnPassword();
+  });
+}
+
+async function changeOwnPassword() {
+  const button = document.getElementById("change-password-btn");
+  const result = document.getElementById("change-password-result");
+  if (!button || !result) return;
+  const value = (id) => document.getElementById(id)?.value ?? "";
+  const current = value("account-current-password");
+  const next = value("account-new-password");
+  const confirm = value("account-confirm-password");
+  const fail = (message) => {
+    result.textContent = message;
+    result.className = "test-result fail";
+  };
+  if (!current.trim()) return fail("请先填写当前密码");
+  if (next.length < 8) return fail("新密码至少 8 位");
+  if (next !== confirm) return fail("两次输入的新密码不一致");
+  button.disabled = true;
+  result.textContent = "正在更新密码…";
+  result.className = "test-result";
+  try {
+    await api("/api/me/password", {
+      method: "POST",
+      body: { currentPassword: current, password: next },
+    });
+    for (const id of ["account-current-password", "account-new-password", "account-confirm-password"]) {
+      const input = document.getElementById(id);
+      if (input) input.value = "";
+    }
+    result.textContent = "密码已更新，下次登录使用新密码";
+    result.className = "test-result ok";
+  } catch (error) {
+    fail(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function usersCardHtml() {
   return `<section class="card settings-card users-card">
     <div class="card-head">
@@ -2886,7 +2957,7 @@ function syncUserPermissionControls() {
   if (cast && !cast.checked && materials) materials.checked = false;
 }
 
-function openUserDialog(id) {
+function openUserDialog(id, focusPassword = false) {
   const dialog = document.getElementById("user-dialog");
   const form = document.getElementById("user-form");
   if (!dialog || !form) return;
@@ -2926,13 +2997,21 @@ function openUserDialog(id) {
   const error = document.getElementById("user-form-error");
   if (error) error.hidden = true;
   syncUserPermissionControls();
+  if (user && focusPassword) {
+    document.getElementById("user-dialog-title").textContent = "重置密码";
+    document.getElementById("user-password-hint").textContent = "输入新密码后保存；该用户已登录的会话会立即失效";
+  }
   dialog.showModal();
-  (user ? document.getElementById("user-display") : username).focus();
+  if (user && focusPassword) password.focus();
+  else (user ? document.getElementById("user-display") : username).focus();
 }
 
 function bindUserRowActions() {
   for (const button of view.querySelectorAll("[data-edit-user]")) {
     button.addEventListener("click", () => openUserDialog(button.dataset.editUser));
+  }
+  for (const button of view.querySelectorAll("[data-reset-user]")) {
+    button.addEventListener("click", () => openUserDialog(button.dataset.resetUser, true));
   }
   for (const button of view.querySelectorAll("[data-delete-user]")) {
     button.addEventListener("click", () => {
@@ -3237,6 +3316,24 @@ function bindPlatformSettings() {
   });
 }
 
+async function renderAccount() {
+  setPage("账号", "账号");
+  const user = state.user ?? {};
+  const identity = user.email
+    ? `${esc(user.email)}${user.emailVerified ? "" : "（邮箱未验证）"}`
+    : `@${esc(user.username ?? "")}`;
+  view.innerHTML = `
+    <section class="page-head">
+      <p class="eyebrow">Account</p>
+      <h2>账号</h2>
+      <p>当前登录 ${identity}。修改密码需要先验证当前密码；忘记密码可以在登录页用邮箱验证码重置。</p>
+    </section>
+    <div class="settings-layout">
+      ${accountCardHtml()}
+    </div>`;
+  bindAccountCard();
+}
+
 async function renderSettings() {
   setPage("设置", "设置");
   view.innerHTML = loadingView("正在读取设置…");
@@ -3276,6 +3373,8 @@ async function renderSettings() {
     </section>
 
     <div class="settings-layout">
+      ${accountCardHtml()}
+
       <section class="card settings-card">
         <div class="card-head">
           <div><div class="card-title">脚本模型</div><div class="card-sub">生成分镜、口播和画面关键词；auto 会在有密钥时调用大模型</div></div>
@@ -3636,6 +3735,7 @@ async function renderSettings() {
 
   const markDirty = (event) => {
     if (event?.target?.closest?.("#user-dialog")) return;
+    if (event?.target?.closest?.("#account-card")) return;
     if (event?.target?.closest?.(".test-generator")) return;
     const stateEl = document.getElementById("save-state");
     if (stateEl) stateEl.textContent = "有未保存的修改";
@@ -3893,6 +3993,7 @@ async function renderSettings() {
       void testProvider(button.dataset.resume, button, { resumeTaskId: taskId });
     });
   }
+  bindAccountCard();
   if (isAdmin) bindPlatformSettings();
   for (const button of view.querySelectorAll("[data-copy]")) {
     button.addEventListener("click", () => {
