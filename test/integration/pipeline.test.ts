@@ -495,6 +495,28 @@ test(
 );
 
 test(
+  "10 个分镜也能完成脚本、配音、渲染和成片合成",
+  { timeout: 180_000 },
+  async () => {
+    const dir = await makeTempDir();
+    const config = makeTestConfig(dir);
+    config.script.maxSegments = 10;
+    try {
+      const result = await runPipeline({ topic: "城市夜景", config, logger: silentLogger });
+      assert.equal(result.script.segments.length, 10);
+      assert.equal(result.segments.length, 10);
+      assert.equal(result.script.segments[9]!.id, 10);
+      assert.ok(result.durationSec > 3, `成片时长异常：${result.durationSec}`);
+      const probe = await probeMedia(result.videoPath);
+      assert.equal(probe.hasVideo, true);
+      assert.equal(probe.hasAudio, true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "口型同步总开关关闭：即使传了口型供应商也不调用",
   { timeout: 180_000 },
   async () => {
@@ -602,6 +624,7 @@ test(
       clip,
     ]);
     const prompts: string[] = [];
+    const audioRequests: boolean[] = [];
     let ttsCalls = 0;
     const ttsProvider = {
       name: "edge" as const,
@@ -614,8 +637,9 @@ test(
     const videoGenProvider = {
       name: "fake",
       model: "fake-video",
-      generate: async (request: { prompt: string }) => {
+      generate: async (request: { prompt: string; generateAudio?: boolean }) => {
         prompts.push(request.prompt);
+        audioRequests.push(request.generateAudio === true);
         return { file: clip, durationSec: 4, provider: "fake", model: "fake-video" };
       },
     };
@@ -630,6 +654,7 @@ test(
       assert.equal(ttsCalls, 0, "关闭配音后不应调用 TTS");
       assert.ok(prompts.length >= 2);
       assert.ok(prompts.every((prompt) => prompt.includes("同期声")), "画面提示词应要求模型生成同期声");
+      assert.ok(audioRequests.every(Boolean), "关闭配音时应要求画面模型生成音轨");
       assert.ok(result.segments.every((segment) => segment.audioSource === "video"));
       assert.ok(result.segments.every((segment) => segment.durationSec >= 3.5));
       assert.ok(result.segments.every((segment) => segment.subtitleCues > 0), "字幕应按分镜时长生成");

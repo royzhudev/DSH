@@ -201,6 +201,10 @@ test(
     assert.match(scriptText, /videogen-test-task/);
     assert.match(scriptText, /videogen-channel/);
     assert.match(scriptText, /videogen-auto-fields/);
+    assert.match(scriptText, /id="videogen-auto-base-url"/);
+    assert.match(scriptText, /id="videogen-auto-protocol"/);
+    assert.match(scriptText, /id="videogen-resolution"/);
+    assert.doesNotMatch(scriptText, /id="videogen-auto-base-url"[^>]*readonly/);
     assert.match(scriptText, /videogen-channel-model/);
     assert.match(scriptText, /videogen-model-select-wrap/);
     assert.match(scriptText, /videogen-public-base-url/);
@@ -250,6 +254,12 @@ test(
     );
     const qwen21 = initial.settings.imageGenModels.find((item) => item.id === "qwen-image-2.1-pro");
     assert.equal(qwen21?.supportsNegativePrompt, false);
+    const airongceChannel = initial.settings.videoGenChannels.find(
+      (item) => item.channel === "airongce-seedance",
+    );
+    assert.equal(airongceChannel?.fields?.model, "seedance2.0-mini");
+    assert.equal(airongceChannel?.fields?.protocol, "airongce");
+    assert.equal(airongceChannel?.models?.length, 4);
 
     const putResponse = await jsonRequest(request, `${app.url}/api/settings`, {
       script: { provider: "offline", model: "ui-model" },
@@ -326,6 +336,25 @@ test(
     assert.equal(channelSettings.settings.videoGen.model, "doubao-seedance-2-5-260628");
     assert.equal(channelSettings.settings.videoGen.protocol, "seedance");
     assert.equal(channelSettings.settings.videoGen.submitPath, "/api/v3/contents/generations/tasks");
+
+    // AIRONGCE 的地址/协议/路径固定；请求里带的手填值会被忽略。
+    const overridePut = await jsonRequest(request, `${app.url}/api/settings`, {
+      videoGen: {
+        channel: "airongce-seedance",
+        baseUrl: "https://gateway.example.com/airongce",
+        protocol: "generic",
+      },
+    }, "PUT");
+    assert.equal(overridePut.status, 200, await overridePut.clone().text());
+    const overrideSettings = (await overridePut.json()) as {
+      settings: {
+        videoGen: { channel: string; baseUrl: string; protocol: string; submitPath: string };
+      };
+    };
+    assert.equal(overrideSettings.settings.videoGen.channel, "airongce-seedance");
+    assert.equal(overrideSettings.settings.videoGen.baseUrl, "https://one.airongce.com");
+    assert.equal(overrideSettings.settings.videoGen.protocol, "airongce");
+    assert.equal(overrideSettings.settings.videoGen.submitPath, "/v1/videos");
 
     const videoGenPut = await jsonRequest(request, `${app.url}/api/settings`, {
       videoGen: {

@@ -1323,3 +1323,286 @@ test("HTTP 视频：One API Lumi Seedance 拒绝本地 data URL 参考图", asyn
       error instanceof AppError && error.code === "VIDEOGEN_PUBLIC_MEDIA_REQUIRED",
   );
 });
+
+test("HTTP 视频：auto 协议识别 AIRONGCE 新旧地址", async () => {
+  const dir = await makeTempDir();
+  const base = makeTestConfig(dir).videoGen;
+  const protocolOf = (baseUrl: string) =>
+    (
+      new HttpVideoGenProvider(
+        { ...base, protocol: "auto", baseUrl, model: "seedance2.5" },
+        silentLogger,
+      ) as unknown as { protocol: () => string }
+    ).protocol();
+  assert.equal(protocolOf("https://one.airongce.com"), "airongce");
+  assert.equal(protocolOf("https://one.airongce.com/"), "airongce");
+  assert.equal(protocolOf("http://175.6.32.68:8081"), "airongce");
+});
+
+test("HTTP 视频：AIRONGCE 外部签名成片直链不携带 API 鉴权头", async () => {
+  const dir = await makeTempDir();
+  const clip = path.join(dir, "airongce-external.mp4");
+  await generateTestClip(clip, { durationSec: 1, size: "160x160" });
+  let externalAuthorization = "";
+  let externalContentType = "";
+  const external = http.createServer(async (req, res) => {
+    externalAuthorization = String(req.headers.authorization ?? "");
+    externalContentType = String(req.headers["content-type"] ?? "");
+    res.writeHead(200, { "content-type": "video/mp4" });
+    res.end(await fs.readFile(clip));
+  });
+  await new Promise<void>((resolve) => external.listen(0, "127.0.0.1", () => resolve()));
+  const externalAddress = external.address();
+  const externalPort = typeof externalAddress === "object" && externalAddress ? externalAddress.port : 0;
+  const signedUrl = `http://127.0.0.1:${externalPort}/signed-result.mp4?signature=abc`;
+  const api = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const send = (value: unknown) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(value));
+    };
+    if (req.method === "POST" && url.pathname === "/v1/videos") {
+      send({ id: "task-external", task_id: "task-external", status: "queued" });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/videos/task-external") {
+      send({
+        id: "task-external",
+        status: "completed",
+        output: { video_url: signedUrl },
+      });
+      return;
+    }
+    send({ error: { message: "not found" } });
+  });
+  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", () => resolve()));
+  const apiAddress = api.address();
+  const apiPort = typeof apiAddress === "object" && apiAddress ? apiAddress.port : 0;
+  try {
+    const settings = {
+      ...makeTestConfig(dir).videoGen,
+      channel: "airongce-seedance" as const,
+      provider: "http" as const,
+      protocol: "airongce" as const,
+      baseUrl: `http://127.0.0.1:${apiPort}`,
+      apiKey: "air-token",
+      model: "seedance2.5",
+      resolution: "720P",
+      ratio: "16:9",
+      submitPath: "/v1/videos",
+      pollPath: "/v1/videos/{id}",
+      pollIntervalMs: 50,
+      timeoutMs: 5_000,
+      clipDurationSec: 5,
+      resultPath: "",
+    };
+    const generated = await new HttpVideoGenProvider(settings, silentLogger).generate(
+      { prompt: "固定镜头，一棵树在微风中轻轻摇动", durationSec: 5 },
+      path.join(dir, "gen"),
+    );
+    assert.equal(generated.durationSec > 0.5, true);
+    assert.equal(externalAuthorization, "", "OSS 签名直链不能收到 Bearer 令牌，否则签名校验会 403");
+    assert.equal(externalContentType, "", "签名直链也不能收到 application/json");
+  } finally {
+    await new Promise<void>((resolve) => external.close(() => resolve()));
+    await new Promise<void>((resolve) => api.close(() => resolve()));
+  }
+});
+
+test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下载", async () => {
+  const dir = await makeTempDir();
+  const clip = path.join(dir, "airongce-clip.mp4");
+  await generateTestClip(clip, { durationSec: 1, size: "160x160" });
+  process.env.VIDEOGEN_TEST_CLIP = clip;
+
+  const submitted: Array<Record<string, unknown>> = [];
+  const downloadedAuth: string[] = [];
+  let polls = 0;
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const send = (value: unknown, status = 200) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(value));
+    };
+    if (req.method === "POST" && url.pathname === "/v1/videos") {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      submitted.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>);
+      send({ id: "task-air", task_id: "task-air", status: "queued" });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/videos/task-air") {
+      polls += 1;
+      // 平台生成期间偶发 5xx 时，客户端必须继续查询同一个任务，而不是判定超时。
+      if (polls === 1) {
+        send({ error: { message: "temporarily unavailable" } }, 503);
+        return;
+      }
+      send({ id: "task-air", status: polls > 2 ? "SUCCESS" : "IN_PROGRESS" });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/v1/videos/task-air/content") {
+      downloadedAuth.push(String(req.headers.authorization ?? ""));
+      res.writeHead(200, { "content-type": "video/mp4" });
+      res.end(await fs.readFile(clip));
+      return;
+    }
+    send({ error: { message: "not found" } });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  try {
+    const settings = {
+      ...makeTestConfig(dir).videoGen,
+      channel: "airongce-seedance" as const,
+      provider: "http" as const,
+      protocol: "airongce" as const,
+      baseUrl,
+      apiKey: "air-token",
+      model: "seedance2.5",
+      resolution: "1080P",
+      ratio: "9:16",
+      submitPath: "/v1/videos",
+      pollPath: "/v1/videos/{id}",
+      pollIntervalMs: 50,
+      timeoutMs: 5_000,
+      clipDurationSec: 5,
+      resultPath: "",
+    };
+    const provider = new HttpVideoGenProvider(settings, silentLogger);
+    const generated = await provider.generate(
+      {
+        prompt: "把视频中的天空调整为黄昏",
+        durationSec: 40,
+        imageUrl: "https://cdn.example.com/first.png",
+        generateAudio: true,
+        references: [
+          { role: "character", name: "林小满", file: "https://cdn.example.com/ref.png" },
+        ],
+      },
+      path.join(dir, "gen"),
+    );
+    assert.equal(generated.provider, "http");
+    assert.equal(generated.durationSec > 0.5, true);
+    assert.equal(submitted.length, 1);
+    const body = submitted[0]!;
+    assert.equal(body.model, "seedance2.5");
+    assert.equal(body.duration, 30, "2.5 最长 30 秒，超长请求要收敛到上限");
+    assert.equal(body.resolution, "1080P");
+    assert.equal(body.ratio, "9:16");
+    assert.deepEqual(body.metadata, { generate_audio: true });
+    const legacy = new HttpVideoGenProvider(
+      { ...settings, resolution: "1280*720", ratio: "" },
+      silentLogger,
+    ) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: [],
+      ) => Record<string, unknown>;
+    };
+    const legacyBody = legacy.submitBody({ prompt: "旧配置的镜头", durationSec: 5 }, undefined, []);
+    assert.equal(legacyBody.resolution, "720P", "旧的像素尺寸要回退到文档里的 720P");
+    assert.equal(legacyBody.ratio, "16:9", "未选比例时按文档默认 16:9");
+    assert.deepEqual(legacyBody.metadata, { generate_audio: false }, "开启配音时不应要求 Seedance 生成音轨");
+    const h3 = new HttpVideoGenProvider(
+      { ...settings, model: "MiniMax-H3", ratio: "" },
+      silentLogger,
+    ) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: [],
+      ) => Record<string, unknown>;
+    };
+    const h3Body = h3.submitBody({ prompt: "一段带环境声的镜头", durationSec: 12 }, undefined, []);
+    assert.equal(h3Body.model, "MiniMax-H3");
+    assert.equal(h3Body.resolution, "768P");
+    assert.equal(h3Body.ratio, "16:9");
+    assert.equal(h3Body.duration, 12);
+    assert.equal("metadata" in h3Body, false);
+
+    const multi = new HttpVideoGenProvider(settings, silentLogger) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: Array<{ role: string; name: string; image: string }>,
+      ) => Record<string, unknown>;
+    };
+    const multiBody = multi.submitBody({ prompt: "三个人在会议室", durationSec: 5 }, undefined, [
+      { role: "prop", name: "计算器", image: "https://cdn.example.com/prop.png" },
+      { role: "character", name: "林小满", image: "https://cdn.example.com/lin.png" },
+      { role: "character", name: "猪猪侠", image: "https://cdn.example.com/zhu.png" },
+    ]);
+    assert.deepEqual(multiBody.images, [
+      "https://cdn.example.com/lin.png",
+      "https://cdn.example.com/zhu.png",
+      "https://cdn.example.com/prop.png",
+    ], "Seedance 应按角色优先提交多张参考图");
+    const overLimit = multi.submitBody({ prompt: "五个人在会议室", durationSec: 5 }, undefined, [
+      { role: "character", name: "角色1", image: "https://cdn.example.com/1.png" },
+      { role: "character", name: "角色2", image: "https://cdn.example.com/2.png" },
+      { role: "character", name: "角色3", image: "https://cdn.example.com/3.png" },
+      { role: "character", name: "角色4", image: "https://cdn.example.com/4.png" },
+      { role: "character", name: "角色5", image: "https://cdn.example.com/5.png" },
+    ]);
+    assert.deepEqual(overLimit.images, [
+      "https://cdn.example.com/1.png",
+      "https://cdn.example.com/2.png",
+      "https://cdn.example.com/3.png",
+      "https://cdn.example.com/4.png",
+    ], "Seedance 最多提交 4 张参考图");
+    assert.equal("first_frame_url" in multiBody, false, "有参考图时不应再传首帧");
+
+    const h3multi = new HttpVideoGenProvider(
+      { ...settings, model: "MiniMax-H3", ratio: "" },
+      silentLogger,
+    ) as unknown as typeof multi;
+    const h3multiBody = h3multi.submitBody({ prompt: "三个人在会议室", durationSec: 5 }, undefined, [
+      { role: "character", name: "林小满", image: "https://cdn.example.com/lin.png" },
+      { role: "character", name: "猪猪侠", image: "https://cdn.example.com/zhu.png" },
+    ]);
+    assert.deepEqual(h3multiBody.images, [
+      "https://cdn.example.com/lin.png",
+      "https://cdn.example.com/zhu.png",
+    ], "H3 实测支持多张参考图");
+
+    const tokease = new HttpVideoGenProvider(
+      { ...settings, model: "MiniMax-H3:tokease" },
+      silentLogger,
+    ) as unknown as {
+      submitBody: (
+        request: { prompt: string; durationSec: number },
+        image: undefined,
+        references: [],
+      ) => Record<string, unknown>;
+    };
+    const tokeaseBody = tokease.submitBody({ prompt: "词易文字镜头", durationSec: 5 }, undefined, []);
+    assert.equal(tokeaseBody.model, "MiniMax-H3");
+    assert.equal(tokeaseBody.seconds, "5");
+    assert.equal(tokeaseBody.size, "768P");
+    assert.equal("metadata" in tokeaseBody, false);
+
+    assert.deepEqual(body.images, ["https://cdn.example.com/ref.png"]);
+    assert.equal("first_frame_url" in body, false, "有参考图时不应再传首帧");
+    assert.equal(polls, 3, "首次查询 503 后应继续查询并成功");
+    assert.equal(downloadedAuth.length, 1);
+    assert.equal(downloadedAuth[0], "Bearer air-token");
+    assert.equal(await fs.stat(generated.file).then((stat) => stat.size > 0), true);
+    await assert.rejects(
+      provider.generate(
+        { prompt: "http 图片", durationSec: 5, imageUrl: "http://cdn.example.com/first.png" },
+        path.join(dir, "gen-http"),
+      ),
+      (error: unknown) =>
+        error instanceof AppError && error.code === "VIDEOGEN_PUBLIC_MEDIA_REQUIRED",
+    );
+  } finally {
+    delete process.env.VIDEOGEN_TEST_CLIP;
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+    });
+  }
+});

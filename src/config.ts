@@ -18,6 +18,10 @@ export const DASHSCOPE_VIDEO_POLL_PATH = "/api/v1/tasks/{id}";
 export const ONEAPI_LUMI_VIDEO_BASE_URL = "https://nexus.cytain.com";
 export const ONEAPI_LUMI_TASKS_PATH = "/api/v3/contents/generations/tasks";
 export const ONEAPI_LUMI_TASK_PATH = "/api/v3/contents/generations/tasks/{id}";
+/** AIRONGCE 的 Seedance 网关（HTTPS；旧的 HTTP IP 仍兼容已保存配置）。 */
+export const AIRONGCE_VIDEO_BASE_URL = "https://one.airongce.com";
+export const AIRONGCE_VIDEO_SUBMIT_PATH = "/v1/videos";
+export const AIRONGCE_VIDEO_POLL_PATH = "/v1/videos/{id}";
 
 export interface VideoGenModelOption {
   id: string;
@@ -25,6 +29,18 @@ export interface VideoGenModelOption {
   hint: string;
   minDurationSec: number;
   maxDurationSec: number;
+  /** 平台接受的分辨率档位（Seedance 480P/720P/1080P，H3 768P/2K）。 */
+  resolutions?: readonly string[];
+  /** 未单独选择分辨率时使用的默认值。 */
+  defaultResolution?: string;
+  /** 可选画面比例；不填时沿用渠道默认。 */
+  ratios?: readonly string[];
+  /** 默认输出比例；留空时按竖屏 9:16。 */
+  defaultRatio?: string;
+  /** 实际发给平台的模型名；不填时等于 id（H3 的两种请求形状共用 MiniMax-H3）。 */
+  requestModel?: string;
+  /** H3 的请求形状：flat（duration/resolution/ratio）或 tokease（seconds/size）。 */
+  h3Shape?: "flat" | "tokease";
 }
 
 /** One API Lumi 文档里的 Seedance 模型；2.5 最高 1080p，2.0 系列为 4k/720p。 */
@@ -56,6 +72,61 @@ export const SEEDANCE_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
     hint: "轻量模型，时长 4–15 秒，分辨率最高 720p。",
     minDurationSec: 4,
     maxDurationSec: 15,
+  },
+] as const;
+
+/**
+ * AIRONGCE 视频模型。Seedance 与 H3 都走同一个 /v1/videos，但请求形状和分辨率档不同；
+ * 仅保留文档/实测可用的模型，避免把不支持的 2.0/Fast 暴露给用户。
+ */
+export const AIRONGCE_VIDEO_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
+  {
+    id: "seedance2.0-mini",
+    label: "Seedance 2.0 Mini（4–15 秒，480P/720P）",
+    hint: "文档推荐的批量档；支持多张角色参考图，时长 4–15 秒，默认 720P/16:9，参考图最多 4 张。",
+    minDurationSec: 4,
+    maxDurationSec: 15,
+    resolutions: ["480P", "720P"],
+    defaultResolution: "720P",
+    ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+    defaultRatio: "16:9",
+  },
+  {
+    id: "seedance2.5",
+    label: "Seedance 2.5（4–30 秒，480P/720P/1080P）",
+    hint: "文档推荐的长时长档；支持多张角色参考图，4–30 秒，默认 720P/16:9，参考图最多 4 张。",
+    minDurationSec: 4,
+    maxDurationSec: 30,
+    resolutions: ["480P", "720P", "1080P"],
+    defaultResolution: "720P",
+    ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+    defaultRatio: "16:9",
+  },
+  {
+    id: "MiniMax-H3",
+    label: "MiniMax-H3（4–15 秒，768P/2K）",
+    hint: "扁平参数提交；支持参考图/首帧，4–15 秒，768P/2K，默认 16:9。",
+    minDurationSec: 4,
+    maxDurationSec: 15,
+    resolutions: ["768P", "2K"],
+    defaultResolution: "768P",
+    ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+    defaultRatio: "16:9",
+    h3Shape: "flat",
+  },
+  {
+    id: "MiniMax-H3:tokease",
+    label: "MiniMax-H3 · 词易兼容（4–15 秒，768P/2K，仅文字）",
+    hint: "历史词易协议：seconds + size 扁平字段，仅建议文字生成；4–15 秒，768P/2K。",
+    requestModel: "MiniMax-H3",
+    minDurationSec: 4,
+    maxDurationSec: 15,
+    resolutions: ["768P", "2K"],
+    defaultResolution: "768P",
+    // 词易兼容只收 seconds/size，不改比例；隐藏比例选择避免造成可用假象。
+    ratios: [],
+    defaultRatio: "16:9",
+    h3Shape: "tokease",
   },
 ] as const;
 
@@ -122,6 +193,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     protocol: "auto",
     baseUrl: DASHSCOPE_VIDEO_BASE_URL,
     model: "wan3.0-video",
+    resolution: "",
+    ratio: "",
     editModel: "wan2.7-videoedit",
     submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
     pollPath: DASHSCOPE_VIDEO_POLL_PATH,
@@ -221,11 +294,12 @@ export function isImageGenEnabled(imageGen: AppConfig["imageGen"]): boolean {
   return imageGen.provider === "bailian" && Boolean(imageGen.apiKey);
 }
 
-const VIDEO_GEN_PROTOCOLS = ["auto", "dashscope", "generic", "seedance"] as const;
+const VIDEO_GEN_PROTOCOLS = ["auto", "dashscope", "generic", "seedance", "airongce"] as const;
 const VIDEO_GEN_CHANNELS: VideoGenChannel[] = [
   "none",
   "bailian-wan3",
   "aggregator-seedance2",
+  "airongce-seedance",
   "custom",
 ];
 
@@ -237,6 +311,8 @@ export type VideoGenChannelFields = Pick<
   | "protocol"
   | "baseUrl"
   | "model"
+  | "resolution"
+  | "ratio"
   | "editModel"
   | "submitPath"
   | "pollPath"
@@ -268,6 +344,8 @@ const BAILIAN_WAN3_FIELDS: VideoGenChannelFields = {
   protocol: "dashscope",
   baseUrl: DASHSCOPE_VIDEO_BASE_URL,
   model: "wan3.0-video",
+  resolution: "",
+  ratio: "",
   editModel: "wan2.7-videoedit",
   submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
   pollPath: DASHSCOPE_VIDEO_POLL_PATH,
@@ -283,6 +361,8 @@ const ONEAPI_LUMI_SEEDANCE_FIELDS: VideoGenChannelFields = {
   protocol: "seedance",
   baseUrl: ONEAPI_LUMI_VIDEO_BASE_URL,
   model: SEEDANCE_MODEL_OPTIONS[0]!.id,
+  resolution: "",
+  ratio: "",
   editModel: "wan2.7-videoedit",
   submitPath: ONEAPI_LUMI_TASKS_PATH,
   pollPath: ONEAPI_LUMI_TASK_PATH,
@@ -290,6 +370,23 @@ const ONEAPI_LUMI_SEEDANCE_FIELDS: VideoGenChannelFields = {
   timeoutMs: 600_000,
   clipDurationSec: 5,
   resultPath: "content.video_url",
+};
+
+const AIRONGCE_VIDEO_FIELDS: VideoGenChannelFields = {
+  channel: "airongce-seedance",
+  provider: "http",
+  protocol: "airongce",
+  baseUrl: AIRONGCE_VIDEO_BASE_URL,
+  model: AIRONGCE_VIDEO_MODEL_OPTIONS.find((item) => item.id === "seedance2.0-mini")!.id,
+  resolution: "",
+  ratio: "",
+  editModel: "wan2.7-videoedit",
+  submitPath: AIRONGCE_VIDEO_SUBMIT_PATH,
+  pollPath: AIRONGCE_VIDEO_POLL_PATH,
+  pollIntervalMs: 10_000,
+  timeoutMs: 900_000,
+  clipDurationSec: 5,
+  resultPath: "",
 };
 
 export const VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] = [
@@ -325,6 +422,18 @@ export const VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] = [
     fields: ONEAPI_LUMI_SEEDANCE_FIELDS,
   },
   {
+    channel: "airongce-seedance",
+    label: "AIRONGCE · Seedance / H3",
+    description:
+      "AIRONGCE 仅开放 seedance2.0-mini、seedance2.5 和 MiniMax-H3；API 地址、协议、提交/查询路径、轮询参数全部固定，只需填 API Key 并选择模型。平台只接受公网 HTTPS 参考图；Seedance 参考图最多 4 张，H3 支持多张。",
+    apiKeyLabel: "AIRONGCE API 令牌",
+    apiKeyHint: "在 AIRONGCE 控制台「令牌管理」创建，分组选 default，并确认账户余额充足。",
+    editSupported: false,
+    referenceImagesSupported: false,
+    models: AIRONGCE_VIDEO_MODEL_OPTIONS,
+    fields: AIRONGCE_VIDEO_FIELDS,
+  },
+  {
     channel: "custom",
     label: "自定义 HTTP 接口",
     description: "其他聚合平台或自建网关：手动填写接口协议、地址、模型与路径。",
@@ -350,6 +459,9 @@ export function videoGenChannelFields(
 export function inferVideoGenChannel(videoGen: VideoGenSettings): VideoGenChannel {
   if (videoGen.provider === "none") return "none";
   const model = videoGen.model.trim().toLowerCase();
+  if (videoGen.protocol === "airongce" || isAirongceBaseUrl(videoGen.baseUrl)) {
+    return "airongce-seedance";
+  }
   if (videoGen.protocol === "seedance" || model.includes("seedance")) {
     return "aggregator-seedance2";
   }
@@ -485,7 +597,13 @@ function applyEnv(config: AppConfig, env: NodeJS.ProcessEnv): void {
   );
   config.videoGen.protocol = set(
     config.videoGen.protocol,
-    envString(env, "VIDEOGEN_PROTOCOL") as "auto" | "dashscope" | "generic" | "seedance" | undefined,
+    envString(env, "VIDEOGEN_PROTOCOL") as
+      | "auto"
+      | "dashscope"
+      | "generic"
+      | "seedance"
+      | "airongce"
+      | undefined,
   );
   config.videoGen.baseUrl = set(config.videoGen.baseUrl, envString(env, "VIDEOGEN_BASE_URL"));
   config.videoGen.apiKey = set(config.videoGen.apiKey, envString(env, "VIDEOGEN_API_KEY"));
@@ -639,7 +757,7 @@ function validateConfig(config: AppConfig): void {
     );
   }
   if (!VIDEO_GEN_PROTOCOLS.includes(config.videoGen.protocol)) {
-    throw new AppError("AI 画面生成的协议只能是 auto、dashscope、generic 或 seedance", {
+    throw new AppError("AI 画面生成的协议只能是 auto、dashscope、generic、seedance 或 airongce", {
       code: "CONFIG_INVALID",
     });
   }
@@ -840,6 +958,18 @@ function normalizeProviderTokens(config: AppConfig): void {
   config.imageGen.provider = lowerToken(config.imageGen.provider);
 }
 
+function isAirongceBaseUrl(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return (
+      url.hostname === "one.airongce.com" ||
+      (url.hostname === "175.6.32.68" && url.port === "8081")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function isDashscopeBaseUrl(baseUrl: string): boolean {
   try {
     const host = new URL(baseUrl).hostname.toLowerCase();
@@ -929,6 +1059,28 @@ function normalizeOneApiLumi(config: AppConfig): void {
 function normalizeVideoGenProtocol(config: AppConfig): void {
   migrateLegacySeedance(config);
   normalizeOneApiLumi(config);
+  // AIRONGCE 只保留文档公开的三款模型；旧配置里的 Seedance 2.0/Fast 或手填路径一律收回。
+  if (config.videoGen.channel === "airongce-seedance" || isAirongceBaseUrl(config.videoGen.baseUrl)) {
+    config.videoGen.baseUrl = AIRONGCE_VIDEO_BASE_URL;
+    config.videoGen.protocol = "airongce";
+    config.videoGen.submitPath = AIRONGCE_VIDEO_SUBMIT_PATH;
+    config.videoGen.pollPath = AIRONGCE_VIDEO_POLL_PATH;
+    config.videoGen.pollIntervalMs = 10_000;
+    config.videoGen.timeoutMs = 900_000;
+    config.videoGen.resultPath = "";
+    if (!AIRONGCE_VIDEO_MODEL_OPTIONS.some((item) => item.id === config.videoGen.model.trim())) {
+      config.videoGen.model = AIRONGCE_VIDEO_MODEL_OPTIONS[0]!.id;
+    }
+  }
+  // 旧版本 AIRONGCE 预置的是 HTTP IP；升级后自动迁到 HTTPS 域名，避免令牌明文传输。
+  try {
+    const url = new URL(config.videoGen.baseUrl);
+    if (url.hostname === "175.6.32.68" && url.port === "8081") {
+      config.videoGen.baseUrl = AIRONGCE_VIDEO_BASE_URL;
+    }
+  } catch {
+    // 地址不合法时交给后面的配置校验。
+  }
   if (!isDashscopeBaseUrl(config.videoGen.baseUrl)) return;
   // 常见的手填错误：把完整接口地址（或 compatible-mode 地址）当成「服务地址」。
   // 百炼的异步视频接口固定挂在域名根下，这里收回域名，避免路径重复。

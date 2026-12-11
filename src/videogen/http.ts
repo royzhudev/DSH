@@ -1,6 +1,6 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { SEEDANCE_MODEL_OPTIONS } from "../config.js";
+import { AIRONGCE_VIDEO_MODEL_OPTIONS, SEEDANCE_MODEL_OPTIONS } from "../config.js";
 import type { GeneratedClip, VideoGenProvider, VideoGenRequest, VideoGenSettings } from "../types.js";
 import type { Logger } from "../logger.js";
 import { AppError, toErrorMessage } from "../errors.js";
@@ -9,6 +9,12 @@ import { ensureDir, sha256 } from "../util/fs.js";
 
 const SUCCESS_STATES = new Set(["succeeded", "success", "completed", "complete", "done", "finished"]);
 const FAILED_STATES = new Set(["failed", "failure", "error", "canceled", "cancelled", "expired"]);
+
+/** 查询任务时的临时错误：平台仍在生成，继续复用同一个任务，不重新提交。 */
+function isRetryablePollError(error: unknown): boolean {
+  if (!(error instanceof AppError) || error.code !== "VIDEOGEN_REQUEST_FAILED") return false;
+  return error.status === 408 || error.status === 429 || error.status >= 500;
+}
 const IMAGE_MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -200,7 +206,7 @@ function httpFailureMessage(status: number, text: string, requestUrl = ""): stri
     hints.push("平台限流或并发已满，稍等再试；已提交的任务可在设置页继续查询，不要重复提交");
   }
   if (/duration|时长|seconds|秒/.test(lower)) hints.push("该模型可能不支持所填时长（百炼 Wan 常见 5 秒；Seedance 2.0 系列 4–15 秒、2.5 为 4–30 秒）");
-  if (/size|resolution|分辨率|像素|aspect/.test(lower)) hints.push("画面尺寸不被接受，可填 720*1280 或 1280*720");
+  if (/size|resolution|分辨率|像素|aspect/.test(lower)) hints.push("分辨率填 480p / 720p / 1080p；画面方向用 ratio（竖屏 9:16、横屏 16:9）控制");
   if (/model/.test(lower)) hints.push("模型名称不被平台接受，核对模型名是否与服务商一致");
   if (/prompt|描述/.test(lower)) hints.push("描述可能触发了内容审核，换个说法再试");
   if (syncCallIssue) hints.push(syncHint);
@@ -349,14 +355,23 @@ export class HttpVideoGenProvider implements VideoGenProvider {
   }
 
   /** 接口协议：显式配置优先，auto 时按模型/服务地址判断（DashScope 用异步任务接口）。 */
-  private protocol(): "dashscope" | "seedance" | "generic" {
+  private protocol(): "dashscope" | "seedance" | "airongce" | "generic" {
     const configured = this.settings.protocol;
+    if (configured === "airongce") return "airongce";
     if (configured === "seedance") return "seedance";
+    if (configured === "dashscope") return "dashscope";
+    // 默认地址就是 AIRONGCE 网关时按它的扁平协议发送；旧配置只填 Key 也能跑。
+    // 必须在模型名判断之前，否则 seedance2.0-* 会被误当成 One API Lumi。
+    if (
+      configured === "auto" &&
+      /^(?:https?:\/\/)?(one\.airongce\.com|175\.6\.32\.68:8081)(?:\/|$)/i.test(this.baseUrl)
+    ) {
+      return "airongce";
+    }
     if (configured === "auto" && /seedance/i.test(this.settings.model)) {
       // 渠道未显式配置时，模型名已经写明 Seedance，按 One API Lumi 的 content 数组协议发送。
       return "seedance";
     }
-    if (configured === "dashscope") return "dashscope";
     // 地址或提交路径已经是百炼视频接口时，必须走异步协议：
     // 百炼的 video-synthesis 不支持同步调用，协议选错会直接 AccessDenied。
     if (isDashScopeEndpoint(this.baseUrl, this.settings.submitPath)) {
@@ -417,6 +432,81 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         resolution: "720p",
         // Seedance 2.5 用首帧时必须 adaptive；2.0 系列继续用竖屏比例。
         ratio: is25 && image && referenceImages.length === 0 ? "adaptive" : this.DASHSCOPE_RATIO,
+      };
+    }
+    if (this.protocol() === "airongce") {
+      // AIRONGCE 只开放 seedance2.0-mini / seedance2.5 / MiniMax-H3（词易兼容为文字档）。
+      // 地址、提交/查询路径固定，模型档位与请求体由这里统一生成，设置页不再暴露技术参数。
+      const selected = AIRONGCE_VIDEO_MODEL_OPTIONS.find((item) => item.id === this.settings.model.trim());
+      const model = selected?.requestModel ?? this.settings.model.trim();
+      const minDuration = selected?.minDurationSec ?? 4;
+      const maxDuration = selected?.maxDurationSec ?? 15;
+      const duration = Math.min(maxDuration, Math.max(minDuration, Math.round(request.durationSec)));
+      const requestedResolution = (this.settings.resolution ?? "").trim().toUpperCase();
+      const resolution =
+        requestedResolution && selected?.resolutions?.includes(requestedResolution)
+          ? requestedResolution
+          : (selected?.defaultResolution ?? "720P");
+      const requestedRatio = (this.settings.ratio ?? "").trim();
+      const ratio =
+        requestedRatio && selected?.ratios?.includes(requestedRatio)
+          ? requestedRatio
+          : (selected?.defaultRatio ?? "16:9");
+
+      // H3 · 词易兼容：历史正式环境使用 seconds/size 扁平字段，仅开放文字生成。
+      if (selected?.h3Shape === "tokease") {
+        if (referenceImages.length > 0 || image) {
+          this.logger.warn("MiniMax-H3 词易协议仅建议文字生成，已忽略参考图；需要参考图请改选 MiniMax-H3");
+        }
+        return { model, prompt: request.prompt, seconds: String(duration), size: resolution };
+      }
+
+      // H3 默认形状：当前 AIRONGCE 网关实测接受扁平 duration/resolution/ratio 和 images；
+      // 参考图最多 9 张（实测 2 张可用），不混入 Seedance 的 metadata。
+      if (selected?.h3Shape === "flat") {
+        const references = referenceImages.slice(0, 9);
+        return {
+          model,
+          prompt: request.prompt,
+          duration,
+          resolution,
+          ratio: image && references.length === 0 ? "adaptive" : ratio,
+          ...(references.length > 0
+            ? { images: references.map((reference) => reference.image) }
+            : image
+              ? { first_frame_url: image }
+              : {}),
+        };
+      }
+
+      // Seedance：文档要求 prompt + duration + resolution + ratio + metadata。
+      // 网关实测支持多张角色参考图（3/4 张均可提交并完成）；按角色优先，最多 4 张。
+      const maxReferences = 4;
+      const candidates = [
+        ...referenceImages.filter((reference) => reference.role === "character"),
+        ...referenceImages.filter((reference) => reference.role !== "character"),
+      ];
+      const selectedReferences = candidates.slice(0, maxReferences);
+      if (referenceImages.length > maxReferences) {
+        const kept = selectedReferences.map((reference) => reference.name).join("、");
+        this.logger.warn(
+          `AIRONGCE Seedance 最多提交 ${maxReferences} 张参考图，已保留「${kept}」；` +
+            `其余 ${referenceImages.length - maxReferences} 张不会提交，角色可用提示词描述`,
+        );
+      }
+      return {
+        model,
+        prompt: request.prompt,
+        duration,
+        resolution,
+        ratio: image && selectedReferences.length === 0 ? "adaptive" : ratio,
+        metadata: { generate_audio: request.generateAudio === true },
+        // 多图参考和首帧互斥；有参考图时优先保证人物一致性。
+        ...(selectedReferences.length > 0
+          ? { images: selectedReferences.map((reference) => reference.image) }
+          : image
+            ? { first_frame_url: image }
+            : {}),
       };
     }
     if (this.protocol() === "dashscope") {
@@ -534,7 +624,18 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     let lastStatus = "";
     while (Date.now() < deadline) {
       if (signal.aborted) throw abortReason(signal);
-      const json = await this.requestJson(pollUrl, { method: "GET", headers: this.headers() }, signal);
+      let json: unknown;
+      try {
+        json = await this.requestJson(pollUrl, { method: "GET", headers: this.headers() }, signal);
+      } catch (error) {
+        if (signal.aborted) throw abortReason(signal);
+        // 文档要求查询遇到 5xx/429/408 时只重试 GET；任务可能已经生成，不能因此判超时。
+        if (!isRetryablePollError(error)) throw error;
+        lastStatus = `HTTP ${(error as AppError).status}`;
+        this.logger.warn(`查询画面生成任务 ${taskId} 暂时失败，继续查询同一个任务：${toErrorMessage(error)}`);
+        await sleep(this.settings.pollIntervalMs);
+        continue;
+      }
       const videoUrl = this.videoUrlOf(json);
       if (videoUrl) return videoUrl;
       const status = pickStatus(json);
@@ -546,6 +647,10 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         });
       }
       if (SUCCESS_STATES.has(status)) {
+        // AIRONGCE 查询成功只返回状态，成片要从 /v1/videos/{id}/content 下载。
+        if (this.protocol() === "airongce") {
+          return `${this.baseUrl}${this.settings.pollPath.replace("{id}", encodeURIComponent(taskId))}/content`;
+        }
         // 平台说完成了却没有可识别的地址：把返回结构记下来，便于针对性补字段。
         this.logger.warn(`画面生成任务 ${taskId} 已完成但未解析到视频地址：${describeJson(json)}`);
         throw new AppError(
@@ -564,11 +669,29 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     });
   }
 
+  /** 判断成片地址是否是当前 API 的同源地址；外部 OSS/签名直链不能带 API 鉴权头。 */
+  private isSameOrigin(url: string): boolean {
+    try {
+      return new URL(url).origin === new URL(this.baseUrl).origin;
+    } catch {
+      return false;
+    }
+  }
+
   private async download(url: string, outputDir: string, signal: AbortSignal): Promise<string> {
     const absolute = /^https?:\/\//i.test(url) ? url : new URL(url, `${this.baseUrl}/`).toString();
     let response: Response;
     try {
-      response = await this.fetchImpl(absolute, { signal });
+      // AIRONGCE 的 /v1/videos/{id}/content 需要同一个 Bearer 令牌；但平台返回的
+      // 成片常常是 OSS 签名直链，签名与请求头绑定，带 Authorization/JSON 头会被
+      // OSS 以 403 拒绝（任务已扣费却下载失败）。只对同源 API 地址加鉴权。
+      const sameOrigin = this.isSameOrigin(absolute);
+      response = await this.fetchImpl(absolute, {
+        signal,
+        ...(this.protocol() === "airongce" && sameOrigin && this.settings.apiKey
+          ? { headers: { authorization: `Bearer ${this.settings.apiKey}` } }
+          : {}),
+      });
     } catch (error) {
       if (signal.aborted) throw abortReason(signal);
       throw new AppError(`下载生成视频失败：${toErrorMessage(error)}`, {
@@ -585,6 +708,28 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     const buffer = Buffer.from(await response.arrayBuffer());
     if (buffer.length === 0) {
       throw new AppError("生成视频为空文件", { code: "VIDEOGEN_DOWNLOAD_FAILED", status: 502 });
+    }
+    if (this.protocol() === "airongce") {
+      const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+      if (mediaType && !mediaType.startsWith("video/") && mediaType !== "application/octet-stream") {
+        throw new AppError(`下载生成视频失败：服务返回了 ${mediaType}，不是视频`, {
+          code: "VIDEOGEN_DOWNLOAD_FAILED",
+          status: 502,
+        });
+      }
+      if (buffer.length < 12 || buffer.subarray(4, 8).toString("ascii") !== "ftyp") {
+        throw new AppError("下载生成视频失败：返回内容不是 MP4", {
+          code: "VIDEOGEN_DOWNLOAD_FAILED",
+          status: 502,
+        });
+      }
+      const expected = response.headers.get("content-length");
+      if (expected && Number(expected) !== buffer.length) {
+        throw new AppError("下载生成视频失败：文件不完整", {
+          code: "VIDEOGEN_DOWNLOAD_FAILED",
+          status: 502,
+        });
+      }
     }
     await ensureDir(outputDir);
     const file = path.join(outputDir, `${sha256(`${absolute}:${Date.now()}`).slice(0, 16)}.mp4`);
@@ -651,6 +796,15 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     if (error instanceof AppError && error.status < 500) return error;
     if (error instanceof AppError && error.code === "VIDEOGEN_TASK_FAILED") return error;
     if (error instanceof AppError && error.code === "VIDEOGEN_INVALID_VIDEO") return error;
+    if (error instanceof AppError && error.code === "VIDEOGEN_DOWNLOAD_FAILED") {
+      return new VideoGenPendingError({
+        message:
+          `画面生成已完成（任务 ${options.taskId ?? "未知"}），但下载成片失败：${error.message}。` +
+          "任务已经扣费，重新测试会复用该任务重试下载，不会重新提交或再次扣费。",
+        taskId: options.taskId,
+        submitted: true,
+      });
+    }
     // 任务已完成却找不到成片地址：属于确定的解析失败，再次轮询也不会变好。
     if (error instanceof AppError && error.code === "VIDEOGEN_INVALID_RESPONSE") return error;
     if (!options.submitted) {
@@ -692,7 +846,9 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     const requestedImageUrl = request.imageUrl?.trim();
     // One API Lumi 只接受公网 HTTP(S) 媒体，本地图片转成 data URL 会被平台拒绝。
     // 正常任务在 pipeline 里已经按渠道能力过滤/映射；这里再兜底，避免调用方绕过。
-    if (this.protocol() === "seedance") {
+    const publicOnlyProtocol =
+      this.protocol() === "seedance" || this.protocol() === "airongce";
+    if (publicOnlyProtocol) {
       const localInputs = [
         ...(requestedImageUrl || !request.image || isHttpUrl(request.image) ? [] : [request.image]),
         ...references
@@ -700,8 +856,23 @@ export class HttpVideoGenProvider implements VideoGenProvider {
           .map((reference) => reference.file),
       ];
       if (localInputs.length > 0) {
+        const platform = this.protocol() === "airongce" ? "AIRONGCE Seedance" : "One API Lumi Seedance";
         throw new AppError(
-          "One API Lumi Seedance 只接受公网 HTTP(S) 参考图；本地角色/首帧图（data URL）无法直接使用。请配置公网素材地址，或改用支持本地上传的渠道。",
+          `${platform} 只接受公网 HTTP(S) 参考图；本地角色/首帧图（data URL）无法直接使用。请配置公网素材地址，或改用支持本地上传的渠道。`,
+          { code: "VIDEOGEN_PUBLIC_MEDIA_REQUIRED", status: 400 },
+        );
+      }
+    }
+    if (this.protocol() === "airongce") {
+      // AIRONGCE 文档要求素材必须是公网 HTTPS URL；http 图片会被平台拒绝，提前给出明确提示。
+      const publicMedia = [
+        requestedImageUrl,
+        ...(request.image && isHttpUrl(request.image) ? [request.image] : []),
+        ...references.map((reference) => reference.url ?? reference.file),
+      ].filter((value): value is string => Boolean(value));
+      if (publicMedia.some((value) => /^http:\/\//i.test(value))) {
+        throw new AppError(
+          "AIRONGCE Seedance 只接受公网 HTTPS 图片；当前素材地址是 http://，请配置 HTTPS 公网素材地址。",
           { code: "VIDEOGEN_PUBLIC_MEDIA_REQUIRED", status: 400 },
         );
       }
@@ -737,7 +908,9 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         ? "DashScope 异步协议"
         : this.protocol() === "seedance"
           ? "One API Lumi Seedance 协议"
-          : "通用 HTTP 契约";
+          : this.protocol() === "airongce"
+            ? "AIRONGCE Seedance 协议"
+            : "通用 HTTP 契约";
     this.logger.info(
       `提交画面生成任务：POST ${submitUrl}（${protocolLabel}，模型 ${this.settings.model}）`,
     );

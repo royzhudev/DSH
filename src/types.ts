@@ -315,7 +315,12 @@ export interface LipsyncProvider {
  * 画面模型渠道：选中渠道后地址、模型、路径等参数由程序自动生成，
  * 用户只需要填写对应平台的 API Key。custom 保留给其他聚合平台/自建网关。
  */
-export type VideoGenChannel = "none" | "bailian-wan3" | "aggregator-seedance2" | "custom";
+export type VideoGenChannel =
+  | "none"
+  | "bailian-wan3"
+  | "aggregator-seedance2"
+  | "airongce-seedance"
+  | "custom";
 
 export interface VideoGenSettings {
   channel: VideoGenChannel;
@@ -325,10 +330,15 @@ export interface VideoGenSettings {
    * 接口协议：auto 按服务地址判断（DashScope 用 dashscope，其他用 generic）。
    * dashscope = 阿里百炼异步视频接口（提交带 X-DashScope-Async，任务在 output.task_id）。
    * seedance = One API Lumi（Nexus）的 Seedance 视频接口（content 数组提交 + 任务轮询）。
+   * airongce = AIRONGCE 的扁平 Seedance 接口（images/first_frame_url + /content 下载）。
    */
-  protocol: "auto" | "dashscope" | "generic" | "seedance";
+  protocol: "auto" | "dashscope" | "generic" | "seedance" | "airongce";
   apiKey?: string;
   model: string;
+  /** AI 视频生成分辨率档位（Seedance 480P/720P/1080P，H3 768P/2K）；留空时按模型默认。 */
+  resolution: string;
+  /** 画面比例（16:9、9:16 等）；留空时按模型默认。 */
+  ratio: string;
   /** 已生成分镜的局部编辑模型；默认 wan2.7-videoedit。 */
   editModel: string;
   /** 提交任务路径，默认 /v1/videos/generations。 */
@@ -510,6 +520,8 @@ export interface VideoGenRequest {
   imageUrl?: string;
   /** 角色/道具参考图，按出场顺序排列。 */
   references?: VideoGenReferenceImage[];
+  /** 是否要求画面模型直接生成音轨；配音关闭时为 true。 */
+  generateAudio?: boolean;
 }
 
 export interface GeneratedClip {

@@ -107,6 +107,17 @@ test("离线脚本在给定角色/剧本时保持出场设定", async () => {
   assert.ok(script.segments.every((segment) => typeof segment.shot === "string" && segment.shot));
 });
 
+test("离线脚本支持最多 10 个分镜", async () => {
+  const provider = new OfflineScriptProvider();
+  const script = await provider.generate({ ...BASE_REQUEST, maxSegments: 10 });
+  assert.equal(script.segments.length, 10);
+  assert.deepEqual(
+    script.segments.map((segment) => segment.id),
+    Array.from({ length: 10 }, (_, index) => index + 1),
+  );
+  assert.ok(script.segments.every((segment) => segment.narration && segment.scene && segment.shot));
+});
+
 test("normalizeScript 支持一镜到底的单个分镜", () => {
   const script = normalizeScript(
     {
