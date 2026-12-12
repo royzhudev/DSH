@@ -4,7 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { pipeline } from "node:stream/promises";
 import Busboy from "busboy";
 import { TTS_PROVIDER_NAMES } from "../types.js";
@@ -346,6 +346,47 @@ async function serveFile(
     return;
   }
   await pipeline(fs.createReadStream(file), res).catch(() => undefined);
+}
+
+
+/** 内容哈希：前端资源任一变化都会换 URL，避免浏览器或代理继续用旧文件。 */
+async function webAssetVersion(webDir: string): Promise<string> {
+  const hash = createHash("sha1");
+  for (const relative of ["index.html", "styles.css", "js/app.js"]) {
+    try {
+      hash.update(relative).update(await fsp.readFile(path.join(webDir, relative)));
+    } catch {
+      // 缺少文件时跳过；版本号仍然稳定。
+    }
+  }
+  return hash.digest("hex").slice(0, 10);
+}
+
+async function serveIndexHtml(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  webDir: string,
+  contentType: string,
+): Promise<void> {
+  let html: string;
+  try {
+    html = await fsp.readFile(path.join(webDir, "index.html"), "utf8");
+  } catch {
+    throw new AppError("文件不存在", { code: "FILE_NOT_FOUND", status: 404 });
+  }
+  const version = await webAssetVersion(webDir);
+  const body = html.replace(/(href|src)="([^"]*?)\?v=[^"]*"/g, (_match, attr: string, base: string) => `${attr}="${base}?v=${version}"`);
+  res.writeHead(200, {
+    ...securityHeaders(),
+    "content-type": contentType,
+    "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+  });
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  res.end(body);
 }
 
 function requireTopic(value: unknown): string {
@@ -1890,7 +1931,7 @@ async function handleRequest(
   if ((pathname === "/" || pathname === "/index.html") && (method === "GET" || method === "HEAD")) {
     const index = path.join(ctx.webDir, "index.html");
     if (fs.existsSync(index)) {
-      await serveFile(req, res, index, CONTENT_TYPES[".html"]!);
+      await serveIndexHtml(req, res, ctx.webDir, CONTENT_TYPES[".html"]!);
       return;
     }
   }

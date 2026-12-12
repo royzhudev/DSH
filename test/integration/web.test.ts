@@ -186,7 +186,12 @@ test(
     const home = await request(`${app.url}/`);
     assert.equal(home.status, 200);
     assert.match(home.headers.get("content-type") ?? "", /text\/html/);
-    assert.match(await home.text(), /视频创作智能体/);
+    const homeHtml = await home.text();
+    assert.match(homeHtml, /视频创作智能体/);
+    // 首页引用的前端资源必须带内容版本号，否则成员可能长期缓存旧界面。
+    assert.match(homeHtml, /\/js\/app\.js\?v=[0-9a-f]{10}/);
+    assert.match(homeHtml, /\/styles\.css\?v=[0-9a-f]{10}/);
+    assert.doesNotMatch(homeHtml, /v=20261119/);
 
     const css = await request(`${app.url}/styles.css`);
     assert.equal(css.status, 200);
