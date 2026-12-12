@@ -2,7 +2,12 @@ import path from "node:path";
 import fs from "node:fs";
 import { AppError } from "./errors.js";
 import { TTS_PROVIDER_NAMES } from "./types.js";
-import { DASHSCOPE_IMAGE_BASE_URL, DEFAULT_IMAGE_GEN_MODEL } from "./imagegen/models.js";
+import {
+  AIRONGCE_IMAGE_BASE_URL,
+  AIRONGCE_IMAGE_DEFAULT_SIZE,
+  DEFAULT_AIRONGCE_IMAGE_MODEL,
+  DASHSCOPE_IMAGE_BASE_URL,
+} from "./imagegen/models.js";
 import type {
   AppConfig,
   ScriptProviderName,
@@ -215,16 +220,14 @@ export const DEFAULT_CONFIG: AppConfig = {
     publicAssetToken: "",
   },
   imageGen: {
-    // 角色参考图默认接阿里百炼 Qwen-Image；只填 API Key 即可，地址固定默认到百炼，
-    // 不再沿用视频/聚合平台的地址（否则百炼 Key 会被发到聚合平台并返回 401）。
-    provider: "bailian",
-    baseUrl: DASHSCOPE_IMAGE_BASE_URL,
+    // 角色参考图默认接 AIRONGCE；网页固定这一家，只填 API Key 并选择模型。
+    provider: "airongce",
+    baseUrl: AIRONGCE_IMAGE_BASE_URL,
     apiKey: undefined,
-    model: DEFAULT_IMAGE_GEN_MODEL,
-    size: "1152*1536",
-    negativePrompt:
-      "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲。",
-    promptExtend: true,
+    model: DEFAULT_AIRONGCE_IMAGE_MODEL,
+    size: AIRONGCE_IMAGE_DEFAULT_SIZE,
+    negativePrompt: "",
+    promptExtend: false,
     timeoutMs: 300_000,
   },
   lipsync: {
@@ -297,9 +300,9 @@ export function isVideoEditSupported(videoGen: AppConfig["videoGen"]): boolean {
   return videoGen.channel === "bailian-wan3" || isDashscopeBaseUrl(videoGen.baseUrl);
 }
 
-/** 角色参考图生成是否可用：选择百炼并填写 API Key。 */
+/** 角色参考图生成是否可用：AIRONGCE/旧百炼配置已填写 API Key。 */
 export function isImageGenEnabled(imageGen: AppConfig["imageGen"]): boolean {
-  return imageGen.provider === "bailian" && Boolean(imageGen.apiKey);
+  return (imageGen.provider === "airongce" || imageGen.provider === "bailian") && Boolean(imageGen.apiKey);
 }
 
 const VIDEO_GEN_PROTOCOLS = ["auto", "dashscope", "generic", "seedance", "airongce"] as const;
@@ -931,8 +934,11 @@ export function finalizeConfig(config: AppConfig, cwd: string): AppConfig {
     ),
   ];
   config.imageGen.baseUrl = config.imageGen.baseUrl.trim().replace(/\/+$/, "");
-  // 留空表示使用百炼默认地址；绝不能回退到 videoGen.baseUrl，百炼 Key 不能用于聚合平台。
-  if (!config.imageGen.baseUrl) config.imageGen.baseUrl = DASHSCOPE_IMAGE_BASE_URL;
+  // 留空表示使用当前供应商的默认地址；绝不能回退到 videoGen.baseUrl。
+  if (!config.imageGen.baseUrl) {
+    config.imageGen.baseUrl =
+      config.imageGen.provider === "airongce" ? AIRONGCE_IMAGE_BASE_URL : DASHSCOPE_IMAGE_BASE_URL;
+  }
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(config.imageGen.baseUrl)) {
     config.imageGen.baseUrl = `https://${config.imageGen.baseUrl}`;
   }

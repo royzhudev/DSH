@@ -3603,51 +3603,24 @@ async function renderSettings() {
 
       <section class="card settings-card">
         <div class="card-head">
-          <div><div class="card-title">AI 角色图生成</div><div class="card-sub">按外貌设定生成角色/道具参考图，也可以继续手动上传</div></div>
-          <span class="pill ${s.imageGen.provider === "bailian" && s.imageGen.apiKeySet ? "pill-brand" : "pill-soft"}">${s.imageGen.provider === "bailian" ? (s.imageGen.apiKeySet ? "已启用" : "待填 Key") : "未启用"}</span>
+          <div><div class="card-title">AI 角色图生成</div><div class="card-sub">固定使用 AIRONGCE；只需填写 API Key 并从在线列表选择模型，其余参数默认</div></div>
+          <span class="pill ${s.imageGen.provider === "airongce" && s.imageGen.apiKeySet ? "pill-brand" : "pill-soft"}">${s.imageGen.provider === "airongce" ? (s.imageGen.apiKeySet ? "已启用" : "待填 Key") : "待切换"}</span>
         </div>
         <div class="card-body">
-          <div class="settings-note">${icon("info", 16)}<span>默认接<strong>阿里百炼 Qwen-Image</strong>，可在「模型」中切换 3.0 / 2.1 / 2.0 各档，填同一个百炼 API Key 即可；尺寸、负向提示词和提示词改写已预置。接口地址固定走百炼，<strong>不会沿用上面的 AI 画面地址</strong>，避免把百炼 Key 发到聚合平台后报 401 Invalid token。</span></div>
-          <div class="field-grid-3">
-            <div class="field">
-              <label for="imagegen-provider">供应商</label>
-              <select class="select" id="imagegen-provider">
-                ${options([["bailian", "阿里百炼（Qwen-Image）"], ["none", "不使用"]], s.imageGen.provider)}
-              </select>
-            </div>
-            <div class="field">
-              <label for="imagegen-model">模型（可切换）</label>
+          <div class="settings-note">${icon("info", 16)}<span><strong>供应商固定为 AIRONGCE</strong>：接口地址、尺寸、计费和请求格式都由平台自动配置，列表里只保留当前令牌可用的图片模型。第一次使用先填 AIRONGCE API Key，再点「获取模型」在线读取；选中模型后点「保存设置」即可在角色库生成参考图。</span></div>
+          <div class="field">
+            <label for="imagegen-model">模型（可获取后选择）</label>
+            <div class="test-row">
               <select class="select" id="imagegen-model">
                 ${imageGenModels.map((item) => `<option value="${attr(item.id)}" ${item.id === activeImageModel?.id ? "selected" : ""}>${esc(item.label)}</option>`).join("")}
                 ${customImageModel ? `<option value="${attr(customImageModel)}" selected>${esc(customImageModel)}（自定义）</option>` : ""}
               </select>
-              <span class="hint" id="imagegen-model-hint">${esc(activeImageModel?.hint ?? "自定义模型：沿用通用参数生成；百炼 Key 只能调用百炼地址。")}</span>
+              <button class="btn btn-ghost btn-sm" type="button" id="imagegen-model-fetch">获取模型</button>
             </div>
-            <div class="field">
-              <label for="imagegen-size">输出尺寸</label>
-              <input class="input" id="imagegen-size" value="${attr(s.imageGen.size)}" placeholder="1152*1536" />
-              <span class="hint">宽*高，总像素 512×512 到 2048×2048</span>
-            </div>
+            <span class="hint" id="imagegen-model-hint">${esc(activeImageModel?.hint ?? "选一个 AIRONGCE 图片模型；参数由平台自动配置。")}</span>
+            <span class="hint" id="imagegen-model-fetch-hint">${s.imageGen.apiKeySet ? "点「获取模型」从 AIRONGCE 在线刷新，当前模型会保留" : "先填下面的 API Key，再点「获取模型」从 AIRONGCE 读取可用图片模型"}</span>
           </div>
-          ${secretField("imagegen-api-key", "图像生成 API Key", { set: s.imageGen.apiKeySet, hint: s.imageGen.apiKeyHint })}
-          <div class="field">
-            <label for="imagegen-base-url">接口地址 <span class="optional">百炼 Key 保持默认即可</span></label>
-            <input class="input" id="imagegen-base-url" value="${attr(s.imageGen.baseUrl)}" placeholder="https://dashscope.aliyuncs.com" />
-            <span class="hint">留空使用阿里百炼默认地址；也可填业务空间专属域名（https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com）。不要填 One API Lumi 等聚合平台地址，百炼 Key 在那边会报 401 Invalid token。</span>
-          </div>
-          <div class="field">
-            <label for="imagegen-negative">负向提示词 <span class="optional">可选</span></label>
-            <textarea class="textarea" id="imagegen-negative" rows="2" maxlength="1000">${esc(s.imageGen.negativePrompt)}</textarea>
-            <span class="hint">预置了低画质、畸形手指、过度光滑等常见问题；留空表示不发送。Qwen-Image 2.1 系列不支持该参数，选择后会自动跳过。</span>
-          </div>
-          ${switchField("imagegen-prompt-extend", "自动改写提示词", s.imageGen.promptExtend)}
-          <div class="field-grid-2">
-            ${numberField("imagegen-timeout", "超时（毫秒）", s.imageGen.timeoutMs, { min: 10000, max: 600000, step: 1000 })}
-          </div>
-          <div class="test-row">
-            <button class="btn btn-ghost btn-sm" type="button" id="imagegen-preset">填入百炼 Qwen-Image 默认值</button>
-            <span class="hint" id="imagegen-preset-hint">会把供应商、模型、尺寸、负向提示词恢复成百炼推荐值；填入后点「保存设置」</span>
-          </div>
+          ${secretField("imagegen-api-key", "AIRONGCE API Key", { set: s.imageGen.apiKeySet, hint: s.imageGen.provider === "airongce" ? s.imageGen.apiKeyHint : "已保存的旧百炼 Key 不会用于 AIRONGCE，请重新填写" }, "只填 AIRONGCE API 令牌；地址、尺寸等参数自动保持一致")}
         </div>
       </section>
 
@@ -3946,27 +3919,16 @@ async function renderSettings() {
     if (!imageModelHint) return;
     const selected = imageGenModels.find((item) => item.id === imageModelSelect?.value);
     imageModelHint.textContent =
-      selected?.hint ?? "自定义模型：沿用通用参数生成；百炼 Key 只能调用百炼地址。";
+      selected?.hint ?? "自定义模型：仍按 AIRONGCE 图片接口发送；建议从在线列表选择。";
   };
   imageModelSelect?.addEventListener("change", updateImageModelHint);
 
-  document.getElementById("imagegen-preset")?.addEventListener("click", () => {
-    const set = (id, value) => {
-      const el = document.getElementById(id);
-      if (el) el.value = value;
-    };
-    set("imagegen-provider", "bailian");
-    set("imagegen-model", "qwen-image-2.0-pro");
-    set("imagegen-base-url", "https://dashscope.aliyuncs.com");
-    set("imagegen-size", "1152*1536");
-    set("imagegen-negative", "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲。");
-    const extend = document.getElementById("imagegen-prompt-extend");
-    if (extend) extend.checked = true;
-    set("imagegen-timeout", "300000");
-    updateImageModelHint();
-    const hint = document.getElementById("imagegen-preset-hint");
-    if (hint) hint.textContent = "已填入百炼 Qwen-Image 默认值（地址、模型、尺寸），点「保存设置」后即可在角色库生成";
-  });
+  const imageModelFetch = document.getElementById("imagegen-model-fetch");
+  if (imageModelFetch) {
+    imageModelFetch.addEventListener("click", () => {
+      void fetchImageModelsOnline(imageModelFetch);
+    });
+  }
 
   const scriptModelFetch = document.getElementById("script-model-fetch");
   if (scriptModelFetch) {
@@ -4064,14 +4026,15 @@ function collectSettings() {
   const videoGenKey = secret("videogen-api-key");
   if (videoGenKey !== undefined) videoGen.apiKey = videoGenKey;
 
+  // 供应商、地址、尺寸和其他生成参数固定为 AIRONGCE 默认值，只让用户选模型和填 Key。
   const imageGen = {
-    provider: value("imagegen-provider"),
-    model: value("imagegen-model").trim() || "qwen-image-2.0-pro",
-    size: value("imagegen-size").trim() || "1152*1536",
-    baseUrl: value("imagegen-base-url").trim(),
-    negativePrompt: value("imagegen-negative").trim(),
-    promptExtend: checked("imagegen-prompt-extend"),
-    timeoutMs: number("imagegen-timeout"),
+    provider: "airongce",
+    model: value("imagegen-model").trim() || "wan2.7-image",
+    size: "2K",
+    baseUrl: "https://one.airongce.com/v1",
+    negativePrompt: "",
+    promptExtend: false,
+    timeoutMs: 300_000,
   };
   const imageGenKey = secret("imagegen-api-key");
   if (imageGenKey !== undefined) imageGen.apiKey = imageGenKey;
@@ -4190,6 +4153,57 @@ async function fetchScriptModelsOnline(button) {
       hint.textContent = switched
         ? `已获取 ${models.length} 个模型；原来保存的「${previous}」不在列表中，已选中「${select?.value ?? ""}」，点「保存设置」后生效`
         : `已获取 ${models.length} 个模型，点「保存设置」后生效`;
+    }
+  } catch (error) {
+    if (hint) {
+      hint.textContent = `获取模型失败：${error.message}`;
+      hint.className = "hint hint-error";
+    }
+  } finally {
+    button.disabled = false;
+    button.textContent = "获取模型";
+  }
+}
+
+/** 用已保存或刚填入的 AIRONGCE Key 在线刷新图片模型；失败只提示，不改已保存配置。 */
+async function fetchImageModelsOnline(button) {
+  const select = document.getElementById("imagegen-model");
+  const hint = document.getElementById("imagegen-model-fetch-hint");
+  const modelHint = document.getElementById("imagegen-model-hint");
+  const typedKey = document.getElementById("imagegen-api-key")?.value.trim() ?? "";
+  const previous = select?.value ?? "";
+  const known = new Map(
+    (state.settings?.imageGenModels ?? []).map((item) => [String(item.id), String(item.label ?? item.id)]),
+  );
+  button.disabled = true;
+  button.innerHTML = `<span class="spinner"></span> 获取中…`;
+  if (hint) {
+    hint.textContent = "正在从 AIRONGCE 获取图片模型列表…";
+    hint.className = "hint";
+  }
+  try {
+    const data = await api("/api/settings/imagegen/models", {
+      method: "POST",
+      body: typedKey ? { apiKey: typedKey } : {},
+    });
+    const models = Array.isArray(data.models) ? data.models.map(String) : [];
+    if (select) {
+      select.innerHTML = models
+        .map((id) => `<option value="${attr(id)}">${esc(known.get(id) ?? id)}</option>`)
+        .join("");
+      const keep = models.includes(previous) ? previous : models[0];
+      if (keep) select.value = keep;
+    }
+    if (modelHint) {
+      modelHint.textContent =
+        (state.settings?.imageGenModels ?? []).find((item) => item.id === select?.value)?.hint ??
+        "已从 AIRONGCE 获取该模型；参数由平台自动配置。";
+    }
+    if (hint) {
+      const switched = Boolean(previous) && !models.includes(previous);
+      hint.textContent = switched
+        ? `已获取 ${models.length} 个图片模型；原来保存的「${previous}」不在可用列表中，已选中「${select?.value ?? ""}」，点「保存设置」后生效`
+        : `已获取 ${models.length} 个图片模型，点「保存设置」后生效`;
     }
   } catch (error) {
     if (hint) {

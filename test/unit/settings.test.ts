@@ -17,6 +17,11 @@ import {
   effectiveRedirectUri,
   SettingsStore,
 } from "../../src/server/settings.js";
+import {
+  AIRONGCE_IMAGE_BASE_URL,
+  AIRONGCE_IMAGE_DEFAULT_SIZE,
+  DEFAULT_AIRONGCE_IMAGE_MODEL,
+} from "../../src/imagegen/models.js";
 import { makeTempDir, makeTestConfig } from "../helpers.js";
 
 async function makeStore(dir: string) {
@@ -389,6 +394,67 @@ test("SettingsStore 把旧 OpenAI 脚本地址迁到 AIRONGCE 并落盘", async 
   };
   assert.equal(persisted.script?.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
   assert.equal(persisted.script?.model, AIRONGCE_SCRIPT_DEFAULT_MODEL);
+});
+
+test("SettingsStore 把旧百炼角色图配置迁到 AIRONGCE，并清掉平台不通用 Key", async () => {
+  const dir = await makeTempDir();
+  const config = makeTestConfig(dir);
+  await fs.mkdir(path.dirname(config.settingsFile), { recursive: true });
+  await fs.writeFile(
+    config.settingsFile,
+    JSON.stringify({
+      imageGen: {
+        provider: "bailian",
+        baseUrl: "https://dashscope.aliyuncs.com",
+        model: "qwen-image-3.0-pro",
+        size: "1152*1536",
+        apiKey: "sk-old-bailian",
+      },
+    }),
+    { mode: 0o600 },
+  );
+  const store = new SettingsStore(config, {
+    settingsPath: config.settingsFile,
+    cwd: dir,
+    env: {},
+    logger: silentLogger,
+  });
+
+  const view = await store.view();
+  assert.equal(view.imageGen.provider, "airongce");
+  assert.equal(view.imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(view.imageGen.model, DEFAULT_AIRONGCE_IMAGE_MODEL);
+  assert.equal(view.imageGen.size, AIRONGCE_IMAGE_DEFAULT_SIZE);
+  assert.equal(view.imageGen.apiKeySet, false);
+
+  const persisted = JSON.parse(await fs.readFile(config.settingsFile, "utf8")) as {
+    imageGen?: { provider?: string; baseUrl?: string; model?: string; apiKey?: string };
+  };
+  assert.equal(persisted.imageGen?.provider, "airongce");
+  assert.equal(persisted.imageGen?.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(persisted.imageGen?.model, DEFAULT_AIRONGCE_IMAGE_MODEL);
+  assert.equal(persisted.imageGen?.apiKey, "");
+});
+
+test("SettingsStore 不会迁移只存 AIRONGCE Key、未写旧平台的配置", async () => {
+  const dir = await makeTempDir();
+  const config = makeTestConfig(dir);
+  await fs.mkdir(path.dirname(config.settingsFile), { recursive: true });
+  await fs.writeFile(
+    config.settingsFile,
+    JSON.stringify({ imageGen: { apiKey: "sk-airongce" } }),
+    { mode: 0o600 },
+  );
+  const store = new SettingsStore(config, {
+    settingsPath: config.settingsFile,
+    cwd: dir,
+    env: {},
+    logger: silentLogger,
+  });
+  const view = await store.view();
+  assert.equal(view.imageGen.provider, "airongce");
+  assert.equal(view.imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(view.imageGen.apiKeySet, true);
 });
 
 test("SettingsStore 保存脚本设置时固定 AIRONGCE 地址，保留在线选择的模型", async () => {
