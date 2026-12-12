@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../../src/server/server.js";
+import { AIRONGCE_SCRIPT_BASE_URL, AIRONGCE_SCRIPT_DEFAULT_MODEL } from "../../src/config.js";
 import { generateSilentAudio } from "../../src/media/ffmpeg.js";
 import { silentLogger } from "../../src/logger.js";
 import {
@@ -214,6 +215,10 @@ test(
     assert.match(scriptText, /imagegen-model/);
     assert.match(scriptText, /imagegen-model-hint/);
     assert.match(scriptText, /imagegen-base-url/);
+    assert.match(scriptText, /script-model-fetch/);
+    assert.match(scriptText, /\/api\/settings\/script\/models/);
+    // 脚本供应商收敛为 AIRONGCE，设置页不再提供供应商下拉框。
+    assert.doesNotMatch(scriptText, /id="script-provider"/);
     assert.match(scriptText, /\/api\/videos\/\$\{job\.id\}\/edit/);
 
     const apiIndex = (await (await request(`${app.url}/api`)).json()) as { name: string; endpoints: unknown };
@@ -223,7 +228,7 @@ test(
     const settingsResponse = await request(`${app.url}/api/settings`);
     const initial = (await settingsResponse.json()) as {
       settings: {
-        script: { apiKeySet: boolean; provider: string; model: string };
+        script: { apiKeySet: boolean; provider: string; model: string; baseUrl: string };
         videoGen: { channel: string; model: string; protocol: string };
         videoGenChannels: Array<{
           channel: string;
@@ -237,6 +242,8 @@ test(
     };
     assert.equal(initial.settings.script.apiKeySet, false);
     assert.equal(initial.settings.script.provider, "offline");
+    assert.equal(initial.settings.script.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
+    assert.equal(initial.settings.script.model, AIRONGCE_SCRIPT_DEFAULT_MODEL);
     assert.equal(initial.settings.videoGen.channel, "bailian-wan3");
     assert.equal(initial.settings.videoGen.model, "wan3.0-video");
     const seedanceChannel = initial.settings.videoGenChannels.find(

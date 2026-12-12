@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { AppError } from "../errors.js";
 import {
+  AIRONGCE_SCRIPT_BASE_URL,
+  AIRONGCE_SCRIPT_DEFAULT_MODEL,
   AIRONGCE_VIDEO_BASE_URL,
   AIRONGCE_VIDEO_POLL_PATH,
   AIRONGCE_VIDEO_SUBMIT_PATH,
@@ -213,6 +215,27 @@ function sanitizeSection(section: EditableSection, patch: unknown): Record<strin
   return result;
 }
 
+/**
+ * 旧版本网页把脚本模型存成了 OpenAI 的地址与模型。脚本供应商已收敛到 AIRONGCE，
+ * 读取个人设置时一次性迁到 AIRONGCE 默认值，避免拿 AIRONGCE 的 Key 去请求旧地址。
+ * 只在 baseUrl 不是 AIRONGCE 时迁移，不会覆盖之后用户在线选择的模型。
+ */
+function migrateScriptOverlay(overlay: Overlay): Overlay {
+  const script = overlay.script;
+  if (!script) return overlay;
+  const baseUrl = typeof script.baseUrl === "string" ? script.baseUrl.trim().replace(/\/+$/, "") : "";
+  if (baseUrl === AIRONGCE_SCRIPT_BASE_URL) return overlay;
+  return {
+    ...overlay,
+    script: {
+      ...script,
+      provider: "auto",
+      baseUrl: AIRONGCE_SCRIPT_BASE_URL,
+      model: AIRONGCE_SCRIPT_DEFAULT_MODEL,
+    },
+  };
+}
+
 function mergeOverlay(base: Overlay, patch: Record<string, unknown>, sections: readonly EditableSection[]): Overlay {
   const merged: Overlay = { ...base };
   for (const section of sections) {
@@ -361,11 +384,14 @@ export class SettingsStore {
   }
 
   async load(): Promise<void> {
+    let scriptMigration = false;
     try {
       const raw = await fsp.readFile(this.options.settingsPath, "utf8");
       const parsed = JSON.parse(raw) as unknown;
       if (isRecord(parsed)) {
-        this.overlay = mergeOverlay({}, parsed, PERSONAL_SECTIONS);
+        const loaded = mergeOverlay({}, parsed, PERSONAL_SECTIONS);
+        this.overlay = migrateScriptOverlay(loaded);
+        scriptMigration = this.overlay !== loaded;
         if (typeof parsed.updatedAt === "string") this.updatedAt = parsed.updatedAt;
       }
     } catch (error) {
@@ -384,6 +410,15 @@ export class SettingsStore {
       };
       await this.persist(this.overlay);
     }
+    // 迁移后的脚本地址要落盘，否则每次启动都会重新迁移并覆盖用户之后选的模型。
+    if (scriptMigration) {
+      await this.persist({
+        ...this.overlay,
+        ...(this.updatedAt ? { updatedAt: this.updatedAt } : {}),
+      }).catch((error: unknown) => {
+        this.options.logger.warn(`脚本模型设置迁移保存失败：${String(error)}`);
+      });
+    }
   }
 
   async view(): Promise<SettingsView> {
@@ -397,6 +432,10 @@ export class SettingsStore {
       throw new AppError("设置请求体必须是 JSON 对象", { code: "SETTINGS_INVALID", status: 400 });
     }
     const merged = mergeOverlay(this.overlay, patch, PERSONAL_SECTIONS);
+    // 脚本供应商固定为 AIRONGCE：地址由服务端写入，旧页面提交的 OpenAI 地址一律忽略。
+    if (isRecord(patch.script)) {
+      merged.script = { ...(merged.script ?? {}), baseUrl: AIRONGCE_SCRIPT_BASE_URL };
+    }
     // 选中渠道后由服务端写入预置参数：客户端可以只传 channel 与 apiKey，
     // 地址、模型、路径、轮询间隔都不会再依赖手填。
     const requestedChannel = requestedVideoGenChannel(patch);

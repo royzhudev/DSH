@@ -22,6 +22,13 @@ export const ONEAPI_LUMI_TASK_PATH = "/api/v3/contents/generations/tasks/{id}";
 export const AIRONGCE_VIDEO_BASE_URL = "https://one.airongce.com";
 export const AIRONGCE_VIDEO_SUBMIT_PATH = "/v1/videos";
 export const AIRONGCE_VIDEO_POLL_PATH = "/v1/videos/{id}";
+/**
+ * AIRONGCE 同时提供 OpenAI 兼容的文本接口：脚本模型固定走 /v1/chat/completions，
+ * 模型列表从 /v1/models 在线获取；地址与鉴权方式与视频渠道共用同一个网关和令牌。
+ */
+export const AIRONGCE_SCRIPT_BASE_URL = `${AIRONGCE_VIDEO_BASE_URL}/v1`;
+/** 脚本模型默认用 AIRONGCE 的文本模型（可在设置页「获取模型」后切换）。 */
+export const AIRONGCE_SCRIPT_DEFAULT_MODEL = "deepseek-v4.1-flash";
 
 export interface VideoGenModelOption {
   id: string;
@@ -149,9 +156,10 @@ export const DEFAULT_CONFIG: AppConfig = {
     tailPaddingSec: 0.4,
   },
   script: {
+    // 脚本供应商收敛到 AIRONGCE；auto 表示有 Key 调用大模型、没有 Key 回退离线模板。
     provider: "auto",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
+    baseUrl: AIRONGCE_SCRIPT_BASE_URL,
+    model: AIRONGCE_SCRIPT_DEFAULT_MODEL,
     temperature: 0.7,
     targetDurationSec: 15,
     maxSegments: 6,
