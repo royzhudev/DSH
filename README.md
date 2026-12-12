@@ -323,7 +323,7 @@ GET {baseUrl}{pollPath}    # pollPath 中的 {id} 会替换为任务 ID
 
 设置页「AI 角色图生成」固定走 **AIRONGCE**（`imageGen.provider=airongce`，地址固定 `https://one.airongce.com`），只需填 AIRONGCE API Key。生成使用兼容 OpenAI 的图片接口 `POST /v1/images/generations`，请求体为 `model/prompt/n/size`，返回 `data[].url` 或 `data[].b64_json`，默认 1024x1536 竖版。模型列表由设置页的「获取模型」按钮从 `GET /v1/models` 在线读取，只展示绘图模型；保存当前模型后即可在角色库生成。负向提示词会作为补充说明拼进提示词（OpenAI 图片契约没有独立的 `negative_prompt` 字段）。
 
-网页不再提供供应商和接口地址输入框；旧版百炼配置在读取个人设置时迁移为 AIRONGCE，旧百炼 Key 会被清除，需要重新填 AIRONGCE Key。环境变量/CLI 仍可显式设置 `imageGen.provider=bailian` 走旧的百炼 Qwen-Image 同步接口；百炼模型表（`qwen-image-3.0-pro` / `3.0` / `2.1-pro` / `2.1-turbo` / `2.0-pro`）只作为旧配置的静态回退选项。
+网页不再提供供应商和接口地址输入框；旧版百炼配置在读取个人设置时迁移为 AIRONGCE，旧百炼 Key 会被清除，需要重新填 AIRONGCE Key。配置文件 `video-agent.config.json` 仍可显式设置 `imageGen.provider=bailian` 走旧的百炼 Qwen-Image 同步接口；百炼模型表（`qwen-image-3.0-pro` / `3.0` / `2.1-pro` / `2.1-turbo` / `2.0-pro`）只作为旧配置的静态回退选项。
 
 常见报错 `HTTP 401 Invalid token` / `new_api_error`：请确认填的是 AIRONGCE 令牌，且该令牌已开通所选图像模型；AIRONGCE 的模型列表与图片生成共用 Bearer 鉴权，不需要单独配置接口地址。
 
