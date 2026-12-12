@@ -219,8 +219,12 @@ test(
     assert.match(scriptText, /imagegen-model-fetch/);
     assert.match(scriptText, /imagegen-model/);
     assert.match(scriptText, /imagegen-model-hint/);
+    assert.match(scriptText, /data-test="imagegen"/);
+    assert.match(scriptText, /id="test-imagegen-result"/);
     assert.doesNotMatch(scriptText, /id="imagegen-provider"/);
     assert.match(scriptText, /\/api\/settings\/imagegen\/models/);
+    // 角色库的“按外观生成参考图”要认 AIRONGCE，不能只认旧百炼供应商。
+    assert.match(scriptText, /imageGenReady =\s*\(state\.settings\?\.imageGen\?\.provider === "airongce"/);
     assert.match(scriptText, /script-model-fetch/);
     assert.match(scriptText, /\/api\/settings\/script\/models/);
     // 脚本供应商收敛为 AIRONGCE，设置页不再提供供应商下拉框。

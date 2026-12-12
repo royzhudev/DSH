@@ -105,3 +105,74 @@ test("HTTP API：按角色外观设定生成参考图并保留上传模式", { t
   const missing = await request(`${app.url}/api/cast/not-found/image/generate`, { method: "POST" });
   assert.equal(missing.status, 404);
 });
+
+test("HTTP API：设置页 AI 角色图测试连接会生成 1K 测试图但不写入角色库", { timeout: 120_000 }, async (t) => {
+  const dir = await makeTempDir();
+  const source = path.join(dir, "settings-test.png");
+  await generateTestImage(source, { size: "240x320" });
+  const requests: Array<{ url: string; body?: Record<string, unknown> }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "https://one.airongce.com/v1/images/generations") {
+      requests.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return new Response(
+        JSON.stringify({ data: [{ url: "https://image.test/settings-test.png" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url === "https://image.test/settings-test.png") {
+      return new Response(new Uint8Array(await fs.readFile(source)), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    }
+    throw new Error(`unexpected request ${url}`);
+  };
+  const config = makeTestConfig(dir, {
+    server: { port: 0 },
+    imageGen: {
+      provider: "airongce",
+      baseUrl: "https://one.airongce.com/v1",
+      apiKey: "test-key",
+      model: "wan2.7-image",
+      size: "2K",
+    },
+  });
+  const app = await startServer(config, silentLogger, { cwd: dir, env: {}, fetchImpl });
+  t.after(async () => {
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const session = await setupTestAdmin(app.url);
+  const request = withCookie(session.cookie);
+
+  const response = await request(`${app.url}/api/settings/test`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ kind: "imagegen" }),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = (await response.json()) as {
+    ok: boolean;
+    kind: string;
+    provider: string;
+    model: string;
+    width: number;
+    height: number;
+  };
+  assert.equal(result.ok, true);
+  assert.equal(result.kind, "imagegen");
+  assert.equal(result.provider, "airongce");
+  assert.equal(result.model, "wan2.7-image");
+  assert.equal(result.width, 240);
+  assert.equal(result.height, 320);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]!.body?.size, "1K");
+  assert.equal(requests[0]!.body?.model, "wan2.7-image");
+  assert.match(String(requests[0]!.body?.prompt), /连接测试/);
+
+  // 测试图是临时文件，不写入角色库。
+  const castResponse = await request(`${app.url}/api/cast`);
+  const cast = (await castResponse.json()) as { cast: unknown[] };
+  assert.equal(cast.cast.length, 0);
+});

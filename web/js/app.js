@@ -2357,7 +2357,10 @@ async function renderCast() {
   if (state.route.name !== "cast") return;
   const cast = data.cast ?? [];
   state.cast = cast;
-  const imageGenReady = state.settings?.imageGen?.provider === "bailian" && Boolean(state.settings?.imageGen?.apiKeySet);
+  const imageGenReady =
+    (state.settings?.imageGen?.provider === "airongce" ||
+      state.settings?.imageGen?.provider === "bailian") &&
+    Boolean(state.settings?.imageGen?.apiKeySet);
   // 每次都按设置里保存的供应商/模型重新拉一次，避免角色库停留在旧模型的音色列表。
   const voiceCatalog = await loadVoiceCatalog(
     true,
@@ -3569,6 +3572,10 @@ async function renderSettings() {
             <span class="hint" id="imagegen-model-fetch-hint">${s.imageGen.apiKeySet ? "点「获取模型」从 AIRONGCE 在线刷新，当前模型会保留" : "先填下面的 API Key，再点「获取模型」从 AIRONGCE 读取可用图片模型"}</span>
           </div>
           ${secretField("imagegen-api-key", "AIRONGCE API Key", { set: s.imageGen.apiKeySet, hint: s.imageGen.provider === "airongce" ? s.imageGen.apiKeyHint : "已保存的旧百炼 Key 不会用于 AIRONGCE，请重新填写" }, "只填 AIRONGCE API 令牌；地址、尺寸等参数自动保持一致")}
+          <div class="test-row">
+            <button class="btn btn-ghost btn-sm" type="button" data-test="imagegen">测试连接</button>
+            <span class="test-result" id="test-imagegen-result">测试使用已保存的配置，会真实生成一张 1K 测试图并可能消耗额度</span>
+          </div>
         </div>
       </section>
 
@@ -4268,6 +4275,8 @@ async function testProvider(kind, button, options = {}) {
         result.textContent = `连接成功：${data.provider}，生成 ${data.segments} 个分镜`;
       } else if (kind === "tts") {
         result.textContent = `连接成功：${data.provider} / ${data.voice}，${Number(data.durationSec).toFixed(1)} 秒`;
+      } else if (kind === "imagegen") {
+        result.textContent = `连接成功：${data.provider} / ${data.model}，生成 ${data.width}×${data.height} 测试图`;
       } else if (kind === "videogen") {
         // 已提交但还没出片：不要显示成“失败”，也不能让用户误以为需要重新提交。
         if (data.pending) {
