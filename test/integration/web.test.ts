@@ -221,6 +221,16 @@ test(
     // 脚本供应商收敛为 AIRONGCE，设置页不再提供供应商下拉框。
     assert.doesNotMatch(scriptText, /id="script-provider"/);
     assert.match(scriptText, /\/api\/videos\/\$\{job\.id\}\/edit/);
+    // 设置页不再显示账号密码卡，且配音卡整体位于口型同步卡之后。
+    const settingsStart = scriptText.indexOf("async function renderSettings()");
+    const collectStart = scriptText.indexOf("function collectSettings()", settingsStart);
+    assert.ok(settingsStart >= 0 && collectStart > settingsStart, "应能定位设置页渲染函数");
+    const settingsSource = scriptText.slice(settingsStart, collectStart);
+    assert.doesNotMatch(settingsSource, /accountCardHtml\(\)/, "设置页不应再渲染账号与密码卡");
+    const lipsyncIndex = settingsSource.indexOf("口型同步（对白）");
+    const ttsIndex = settingsSource.indexOf('card-title">配音</div>');
+    assert.ok(lipsyncIndex >= 0, "设置页应保留口型同步卡");
+    assert.ok(ttsIndex > lipsyncIndex, "配音卡应位于口型同步卡下方");
 
     const apiIndex = (await (await request(`${app.url}/api`)).json()) as { name: string; endpoints: unknown };
     assert.equal(apiIndex.name, "video-agent");
