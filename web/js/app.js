@@ -3369,12 +3369,10 @@ async function renderSettings() {
     <section class="page-head">
       <p class="eyebrow">Settings</p>
       <h2>设置</h2>
-      <p>配置你自己的脚本模型、配音、AI 画面与口型 API Key；保存后对新任务生效，正在运行的任务使用创建时的配置。${isAdmin ? "邮件通道、注册开关与抖音应用凭证在下方「平台设置」里统一配置。" : ""}</p>
+      <p>配置你自己的脚本模型、AI 画面、AI 角色图、口型同步与配音参数；保存后对新任务生效，正在运行的任务使用创建时的配置。${isAdmin ? "邮件通道、注册开关与抖音应用凭证在下方「平台设置」里统一配置。" : ""}</p>
     </section>
 
     <div class="settings-layout">
-      ${accountCardHtml()}
-
       <section class="card settings-card">
         <div class="card-head">
           <div><div class="card-title">脚本模型</div><div class="card-sub">AIRONGCE 聚合平台生成分镜、口播和画面关键词；只需填 API Key，模型可在线获取，其余参数默认</div></div>
@@ -3403,56 +3401,6 @@ async function renderSettings() {
           <div class="test-row">
             <button class="btn btn-ghost btn-sm" type="button" data-test="script">测试脚本模型</button>
             <span class="test-result" id="test-script-result">测试使用已保存的配置</span>
-          </div>
-        </div>
-      </section>
-
-      <section class="card settings-card">
-        <div class="card-head">
-          <div><div class="card-title">配音</div><div class="card-sub">Edge TTS 免费无需密钥；也支持 OpenAI 兼容、ElevenLabs 与阿里百炼（qwen-tts / qwen3-tts-flash / CosyVoice / MiniMax，含声音复刻音色）</div></div>
-          <span class="pill ${s.tts.enabled ? "pill-soft" : "pill-brand"}">${s.tts.enabled ? esc(s.tts.provider) : "已关闭，画面模型出声"}</span>
-        </div>
-        <div class="card-body">
-          ${switchField("tts-enabled", "启用配音模块", s.tts.enabled, "启用后按下面的供应商合成配音；关闭后不调用配音模型，改由 AI 画面模型根据分镜台词直接生成同期声（画面模型需支持音频，否则成片没有台词声）")}
-          <div class="field-grid-3">
-            <div class="field">
-              <label for="tts-provider">供应商</label>
-              <select class="select" id="tts-provider">
-                ${options([["edge", "Edge TTS（免费）"], ["openai", "OpenAI 兼容 /audio/speech"], ["elevenlabs", "ElevenLabs（自然表演）"], ["bailian", "阿里百炼（qwen-tts / CosyVoice / MiniMax）"], ["silent", "静音占位"]], s.tts.provider)}
-              </select>
-            </div>
-            <div class="field">
-              <label for="tts-voice">音色</label>
-              <input class="input" id="tts-voice" list="tts-voice-options" value="${attr(s.tts.voice)}" />
-              <datalist id="tts-voice-options">
-                ${voiceCatalog.voices.map((item) => `<option value="${attr(item.value)}">${esc(item.label)}</option>`).join("")}
-              </datalist>
-              <span class="hint" id="tts-voice-hint">${esc(voiceCatalog.hint)}</span>
-            </div>
-            ${numberField("tts-rate", "语速", s.tts.rate, { min: 0.5, max: 2, step: 0.1 })}
-          </div>
-          <div class="field-grid-3">
-            <div class="field">
-              <label for="tts-base-url">接口地址</label>
-              <input class="input" id="tts-base-url" value="${attr(s.tts.baseUrl)}" placeholder="https://api.openai.com/v1" />
-              <span class="hint">阿里百炼填 https://dashscope.aliyuncs.com、专属工作空间地址或完整接口地址（.../multimodal-generation/generation）均可</span>
-            </div>
-            <div class="field">
-              <label for="tts-model">模型</label>
-              <input class="input" id="tts-model" value="${attr(s.tts.model)}" placeholder="tts-1 / qwen-tts / qwen3-tts-flash / MiniMax/speech-2.8-hd" />
-            </div>
-            <div class="field">
-              <label for="tts-fallback">失败处理</label>
-              <select class="select" id="tts-fallback">
-                ${options([["silent", "回退静音占位"], ["error", "中断任务"]], s.tts.fallback)}
-              </select>
-            </div>
-          </div>
-          ${secretField("tts-api-key", "TTS API Key", { set: s.tts.apiKeySet, hint: s.tts.apiKeyHint })}
-          ${switchField("tts-cache", "缓存配音结果", s.tts.cache)}
-          <div class="test-row">
-            <button class="btn btn-ghost btn-sm" type="button" data-test="tts">测试配音</button>
-            <span class="test-result" id="test-tts-result">测试使用已保存的配置</span>
           </div>
         </div>
       </section>
@@ -3691,6 +3639,56 @@ async function renderSettings() {
         </div>
       </section>
 
+      <section class="card settings-card">
+        <div class="card-head">
+          <div><div class="card-title">配音</div><div class="card-sub">Edge TTS 免费无需密钥；也支持 OpenAI 兼容、ElevenLabs 与阿里百炼（qwen-tts / qwen3-tts-flash / CosyVoice / MiniMax，含声音复刻音色）</div></div>
+          <span class="pill ${s.tts.enabled ? "pill-soft" : "pill-brand"}">${s.tts.enabled ? esc(s.tts.provider) : "已关闭，画面模型出声"}</span>
+        </div>
+        <div class="card-body">
+          ${switchField("tts-enabled", "启用配音模块", s.tts.enabled, "启用后按下面的供应商合成配音；关闭后不调用配音模型，改由 AI 画面模型根据分镜台词直接生成同期声（画面模型需支持音频，否则成片没有台词声）")}
+          <div class="field-grid-3">
+            <div class="field">
+              <label for="tts-provider">供应商</label>
+              <select class="select" id="tts-provider">
+                ${options([["edge", "Edge TTS（免费）"], ["openai", "OpenAI 兼容 /audio/speech"], ["elevenlabs", "ElevenLabs（自然表演）"], ["bailian", "阿里百炼（qwen-tts / CosyVoice / MiniMax）"], ["silent", "静音占位"]], s.tts.provider)}
+              </select>
+            </div>
+            <div class="field">
+              <label for="tts-voice">音色</label>
+              <input class="input" id="tts-voice" list="tts-voice-options" value="${attr(s.tts.voice)}" />
+              <datalist id="tts-voice-options">
+                ${voiceCatalog.voices.map((item) => `<option value="${attr(item.value)}">${esc(item.label)}</option>`).join("")}
+              </datalist>
+              <span class="hint" id="tts-voice-hint">${esc(voiceCatalog.hint)}</span>
+            </div>
+            ${numberField("tts-rate", "语速", s.tts.rate, { min: 0.5, max: 2, step: 0.1 })}
+          </div>
+          <div class="field-grid-3">
+            <div class="field">
+              <label for="tts-base-url">接口地址</label>
+              <input class="input" id="tts-base-url" value="${attr(s.tts.baseUrl)}" placeholder="https://api.openai.com/v1" />
+              <span class="hint">阿里百炼填 https://dashscope.aliyuncs.com、专属工作空间地址或完整接口地址（.../multimodal-generation/generation）均可</span>
+            </div>
+            <div class="field">
+              <label for="tts-model">模型</label>
+              <input class="input" id="tts-model" value="${attr(s.tts.model)}" placeholder="tts-1 / qwen-tts / qwen3-tts-flash / MiniMax/speech-2.8-hd" />
+            </div>
+            <div class="field">
+              <label for="tts-fallback">失败处理</label>
+              <select class="select" id="tts-fallback">
+                ${options([["silent", "回退静音占位"], ["error", "中断任务"]], s.tts.fallback)}
+              </select>
+            </div>
+          </div>
+          ${secretField("tts-api-key", "TTS API Key", { set: s.tts.apiKeySet, hint: s.tts.apiKeyHint })}
+          ${switchField("tts-cache", "缓存配音结果", s.tts.cache)}
+          <div class="test-row">
+            <button class="btn btn-ghost btn-sm" type="button" data-test="tts">测试配音</button>
+            <span class="test-result" id="test-tts-result">测试使用已保存的配置</span>
+          </div>
+        </div>
+      </section>
+
       ${isAdmin && platform ? platformCardHtml(platform, douyin) : platformReadonlyCardHtml()}
 
       ${isAdmin ? usersCardHtml() : ""}
@@ -3703,7 +3701,6 @@ async function renderSettings() {
 
   const markDirty = (event) => {
     if (event?.target?.closest?.("#user-dialog")) return;
-    if (event?.target?.closest?.("#account-card")) return;
     if (event?.target?.closest?.(".test-generator")) return;
     const stateEl = document.getElementById("save-state");
     if (stateEl) stateEl.textContent = "有未保存的修改";
@@ -3956,7 +3953,6 @@ async function renderSettings() {
       void testProvider(button.dataset.resume, button, { resumeTaskId: taskId });
     });
   }
-  bindAccountCard();
   if (isAdmin) bindPlatformSettings();
   for (const button of view.querySelectorAll("[data-copy]")) {
     button.addEventListener("click", () => {
