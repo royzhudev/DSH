@@ -494,7 +494,9 @@ async function submitAuth(form) {
       const data = await api("/api/auth/login", { method: "POST", body: { username: login, password } });
       state.user = data.user;
       state.permissions = data.menus ?? [];
-      await startApp();
+      // 重新加载文档，确保登录前打开的旧页面不会继续使用已缓存的旧 app.js。
+      window.location.reload();
+      return;
     } catch (error) {
       authFail(error.message);
     }
@@ -513,7 +515,9 @@ async function submitAuth(form) {
       });
       state.user = data.user;
       state.permissions = data.menus ?? [];
-      await startApp();
+      // 重新加载文档，确保登录前打开的旧页面不会继续使用已缓存的旧 app.js。
+      window.location.reload();
+      return;
     } catch (error) {
       authFail(error.message);
     }
@@ -544,7 +548,9 @@ async function submitAuth(form) {
       const data = await api("/api/auth/verify-email", { method: "POST", body: { email, code } });
       state.user = data.user;
       state.permissions = data.menus ?? [];
-      await startApp();
+      // 重新加载文档，确保登录前打开的旧页面不会继续使用已缓存的旧 app.js。
+      window.location.reload();
+      return;
     } catch (error) {
       authFail(error.message);
     }
