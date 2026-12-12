@@ -590,6 +590,10 @@ svg {
   font-size: 12px;
 }
 
+.hint-error {
+  color: var(--danger);
+}
+
 .hint-row {
   display: flex;
   justify-content: space-between;
@@ -610,7 +614,8 @@ svg {
   align-items: center;
 }
 
-.input-with-action .input {
+.input-with-action .input,
+.input-with-action .select {
   flex: 1;
   min-width: 0;
 }
@@ -1810,7 +1815,8 @@ svg {
   align-items: center;
 }
 
-.input-with-action .input {
+.input-with-action .input,
+.input-with-action .select {
   flex: 1;
   min-width: 0;
 }

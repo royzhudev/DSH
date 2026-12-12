@@ -41,7 +41,7 @@ pnpm dev serve
 打开 `http://127.0.0.1:8787/`：
 
 1. 首次打开会要求创建管理员账号（用户名、显示名称、密码）；账号保存在本机 `data/users.json`。
-2. 在「设置」里填入脚本模型 API Key（不填也能用离线模板）。
+2. 在「设置 → 脚本模型」里填入 AIRONGCE API Key（不填也能用离线模板），点「获取模型」在线选择令牌可用的文本模型。
 3. 在「设置 → 用户与权限」添加成员，勾选每个人可见的菜单。
 4. 在「素材库」上传几段竖屏素材；也可以不传，直接用渐变背景。
 5. （做短剧时）在「角色库」添加人物与关键道具，填外观设定；参考图可以直接上传，也可以填好图像生成 Key 后点「按外观生成参考图」让 AI 出一张。
@@ -172,7 +172,16 @@ cp video-agent.config.example.json video-agent.config.json
 
 密钥建议通过环境变量注入，不要写进仓库。完整变量见 [.env.example](.env.example)。
 
-### 脚本供应商
+### 脚本模型（AIRONGCE）
+
+设置页的「脚本模型」只保留 **AIRONGCE** 一家供应商，只填 API Key，模型通过「获取模型」在线读取：
+
+- 地址固定为 `https://one.airongce.com/v1`，与「AI 画面生成」的 AIRONGCE 渠道共用同一个网关和 Bearer 令牌；旧设置里的 OpenAI 地址与模型会在读取个人设置时自动迁到 AIRONGCE 默认值。
+- 「获取模型」调用 `GET https://one.airongce.com/v1/models` 读取当前令牌可用模型，并过滤绘图、视频、向量与语音模型，只保留可走 `chat/completions` 的文本模型；列表为空或获取失败时不会改动已保存配置。
+- 温度、目标时长、分镜数量与「失败回退离线模板」都有默认值，不填也能直接生成；脚本请求仍走 `POST {baseUrl}/chat/completions`。
+- 离线模板只作为兜底：没有 Key 时自动走离线模板，AIRONGCE 调用失败时按「回退离线模板」开关决定是否降级。
+
+环境变量/配置文件仍保留 `script.provider` 的完整能力（便于 CLI 或自建网关）：
 
 | `script.provider` | 行为 |
 | --- | --- |
@@ -182,7 +191,7 @@ cp video-agent.config.example.json video-agent.config.json
 
 相关变量：`SCRIPT_API_KEY`、`SCRIPT_BASE_URL`、`SCRIPT_MODEL`、`SCRIPT_TARGET_DURATION`、`SCRIPT_MAX_SEGMENTS`。
 
-> 任何兼容 OpenAI Chat Completions 的服务都可以接入，例如 OpenAI、DeepSeek、通义、自建网关等。模型需支持 `response_format: json_object` 或至少能稳定输出 JSON；解析器也会从代码围栏/说明文字中提取 JSON。
+> 网页设置会把脚本地址固定为 AIRONGCE；通过环境变量或配置文件接入其他兼容 OpenAI Chat Completions 的服务（OpenAI、DeepSeek、通义、自建网关等）仍然可用。模型需支持 `response_format: json_object` 或至少能稳定输出 JSON；解析器也会从代码围栏/说明文字中提取 JSON。
 
 ### 配音供应商
 
@@ -452,6 +461,7 @@ pnpm dev serve --port 8787
 | `GET/POST` | `/api/users` | 用户列表 / 添加用户（仅管理员） |
 | `PATCH/DELETE` | `/api/users/:id` | 修改（密码/角色/权限/禁用）/ 删除用户（仅管理员） |
 | `GET/PUT` | `/api/settings` | 读取/保存设置（密钥只返回是否已配置；保存需要 `settings` 权限） |
+| `POST` | `/api/settings/script/models` | 用 `{"apiKey":"…"}`（留空则用已保存的 Key）在线获取 AIRONGCE 脚本模型，返回过滤后的 `models` 与平台总数 `total` |
 | `POST` | `/api/settings/test` | 测试设置配置，`{"kind":"script"\|"tts"\|"videogen"\|"douyin"}`；`videogen` 可带 `prompt`、`durationSec`（3 或 5）与 `resumeTaskId`，返回测试视频地址，或在未出片时返回 `pending` 与 `taskId` |
 | `GET` | `/api/settings/test/video/:name` | 读取最近生成的 AI 画面测试视频（需要 `settings` 权限） |
 | `GET/POST` | `/api/cast` | 角色/道具列表 / 添加（multipart：`kind`、`name`、`description?`、`file?`） |

@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import {
+  AIRONGCE_SCRIPT_BASE_URL,
+  AIRONGCE_SCRIPT_DEFAULT_MODEL,
   AIRONGCE_VIDEO_BASE_URL,
   AIRONGCE_VIDEO_POLL_PATH,
   AIRONGCE_VIDEO_SUBMIT_PATH,
@@ -348,4 +350,63 @@ test("PlatformSettingsStore：旧版全局设置里的个人段不会污染平�
   assert.ok(!polluted.script.apiKey);
   assert.equal(polluted.registration.enabled, false);
   await fs.rm(dir, { recursive: true, force: true });
+});
+
+test("SettingsStore 把旧 OpenAI 脚本地址迁到 AIRONGCE 并落盘", async () => {
+  const dir = await makeTempDir();
+  const config = makeTestConfig(dir);
+  await fs.mkdir(path.dirname(config.settingsFile), { recursive: true });
+  await fs.writeFile(
+    config.settingsFile,
+    JSON.stringify({
+      script: {
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        model: "gpt-4o-mini",
+        temperature: 0.4,
+      },
+    }),
+    { mode: 0o600 },
+  );
+  const store = new SettingsStore(config, {
+    settingsPath: config.settingsFile,
+    cwd: dir,
+    env: {},
+    logger: silentLogger,
+  });
+
+  const view = await store.view();
+  assert.equal(view.script.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
+  assert.equal(view.script.model, AIRONGCE_SCRIPT_DEFAULT_MODEL);
+  assert.equal(view.script.provider, "auto");
+  // 默认参数不受迁移影响。
+  assert.equal(view.script.temperature, 0.4);
+
+  const persisted = JSON.parse(await fs.readFile(config.settingsFile, "utf8")) as {
+    script?: { baseUrl?: string; model?: string };
+  };
+  assert.equal(persisted.script?.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
+  assert.equal(persisted.script?.model, AIRONGCE_SCRIPT_DEFAULT_MODEL);
+});
+
+test("SettingsStore 保存脚本设置时固定 AIRONGCE 地址，保留在线选择的模型", async () => {
+  const dir = await makeTempDir();
+  const { config, store } = await makeStore(dir);
+
+  const view = await store.update({
+    script: {
+      provider: "auto",
+      baseUrl: "https://gateway.example.com/v1",
+      model: "qwen3.7-plus",
+    },
+  });
+  assert.equal(view.script.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
+  assert.equal(view.script.model, "qwen3.7-plus");
+  assert.equal(config.script.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
+
+  const persisted = JSON.parse(await fs.readFile(config.settingsFile, "utf8")) as {
+    script?: { baseUrl?: string; model?: string };
+  };
+  assert.equal(persisted.script?.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
+  assert.equal(persisted.script?.model, "qwen3.7-plus");
 });

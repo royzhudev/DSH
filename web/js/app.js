@@ -3278,33 +3278,29 @@ async function renderSettings() {
     <div class="settings-layout">
       <section class="card settings-card">
         <div class="card-head">
-          <div><div class="card-title">脚本模型</div><div class="card-sub">生成分镜、口播和画面关键词；auto 会在有密钥时调用大模型</div></div>
-          <span class="pill pill-soft">${esc(s.script.provider)}</span>
+          <div><div class="card-title">脚本模型</div><div class="card-sub">AIRONGCE 聚合平台生成分镜、口播和画面关键词；只需填 API Key，模型可在线获取，其余参数默认</div></div>
+          <span class="pill pill-soft">AIRONGCE</span>
         </div>
         <div class="card-body">
-          <div class="field-grid-3">
-            <div class="field">
-              <label for="script-provider">供应商</label>
-              <select class="select" id="script-provider">
-                ${options([["auto", "auto（有密钥用大模型）"], ["openai", "OpenAI 兼容接口"], ["offline", "离线模板"]], s.script.provider)}
-              </select>
-            </div>
+          <div class="field-grid-2">
             <div class="field">
               <label for="script-model">模型</label>
-              <input class="input" id="script-model" value="${attr(s.script.model)}" placeholder="gpt-4o-mini" />
+              <div class="input-with-action">
+                <select class="select" id="script-model">
+                  ${s.script.model ? options([[s.script.model, s.script.model]], s.script.model) : `<option value="">填好 Key 后获取模型</option>`}
+                </select>
+                <button class="btn btn-ghost btn-sm" type="button" id="script-model-fetch">获取模型</button>
+              </div>
+              <span class="hint" id="script-model-hint">${s.script.apiKeySet ? "点「获取模型」从 AIRONGCE 在线刷新，当前模型会保留" : "先填下面的 API Key，再点「获取模型」从 AIRONGCE 读取可用模型"}</span>
             </div>
-            <div class="field">
-              <label for="script-base-url">接口地址</label>
-              <input class="input" id="script-base-url" value="${attr(s.script.baseUrl)}" placeholder="https://api.openai.com/v1" />
-            </div>
+            ${secretField("script-api-key", "API Key", { set: s.script.apiKeySet, hint: s.script.apiKeyHint }, "在 AIRONGCE 控制台「令牌管理」创建，分组选 default；地址与接口协议由 AIRONGCE 自动配置")}
           </div>
-          ${secretField("script-api-key", "API Key", { set: s.script.apiKeySet, hint: s.script.apiKeyHint })}
           <div class="field-grid-3">
-            ${numberField("script-temperature", "温度", s.script.temperature, { min: 0, max: 2, step: 0.1 })}
+            ${numberField("script-temperature", "温度（默认即可）", s.script.temperature, { min: 0, max: 2, step: 0.1 })}
             ${numberField("script-duration", "目标时长（秒）", s.script.targetDurationSec, { min: 5, max: 600 })}
             ${numberField("script-segments", "分镜数量", s.script.maxSegments, { min: 1, max: 20 })}
           </div>
-          ${switchField("script-fallback", "大模型失败时回退离线模板", s.script.fallbackToOffline)}
+          ${switchField("script-fallback", "AIRONGCE 调用失败时回退离线模板", s.script.fallbackToOffline)}
           <div class="test-row">
             <button class="btn btn-ghost btn-sm" type="button" data-test="script">测试脚本模型</button>
             <span class="test-result" id="test-script-result">测试使用已保存的配置</span>
@@ -3873,6 +3869,12 @@ async function renderSettings() {
     if (hint) hint.textContent = "已填入百炼 Qwen-Image 默认值（地址、模型、尺寸），点「保存设置」后即可在角色库生成";
   });
 
+  const scriptModelFetch = document.getElementById("script-model-fetch");
+  if (scriptModelFetch) {
+    scriptModelFetch.addEventListener("click", () => {
+      void fetchScriptModelsOnline(scriptModelFetch);
+    });
+  }
   for (const button of view.querySelectorAll("[data-test]")) {
     button.addEventListener("click", () => {
       void testProvider(button.dataset.test, button);
@@ -3913,9 +3915,9 @@ function collectSettings() {
     return raw ? raw : undefined;
   };
   const script = {
-    provider: value("script-provider"),
+    // 脚本供应商固定为 AIRONGCE；auto 表示有 Key 时调用 AIRONGCE、没有 Key 时用离线模板。
+    provider: "auto",
     model: value("script-model").trim(),
-    baseUrl: value("script-base-url").trim(),
     temperature: number("script-temperature"),
     targetDurationSec: number("script-duration"),
     maxSegments: number("script-segments"),
@@ -4056,6 +4058,48 @@ function scheduleVideoTestResume(button) {
     if (!document.contains(button)) return;
     void testProvider("videogen", button, { resumeTaskId: videoTestAuto.taskId, auto: true });
   }, 5000);
+}
+
+/** 用已保存或刚填入的 AIRONGCE API Key 在线获取脚本模型列表；失败只提示，不改已保存配置。 */
+async function fetchScriptModelsOnline(button) {
+  const select = document.getElementById("script-model");
+  const hint = document.getElementById("script-model-hint");
+  const typedKey = document.getElementById("script-api-key")?.value.trim() ?? "";
+  const previous = select?.value ?? "";
+  button.disabled = true;
+  button.innerHTML = `<span class="spinner"></span> 获取中…`;
+  if (hint) {
+    hint.textContent = "正在从 AIRONGCE 获取模型列表…";
+    hint.className = "hint";
+  }
+  try {
+    const data = await api("/api/settings/script/models", {
+      method: "POST",
+      body: typedKey ? { apiKey: typedKey } : {},
+    });
+    const models = Array.isArray(data.models) ? data.models.map(String) : [];
+    if (select) {
+      select.innerHTML = models
+        .map((id) => `<option value="${attr(id)}">${esc(id)}</option>`)
+        .join("");
+      const keep = models.includes(previous) ? previous : models[0];
+      if (keep) select.value = keep;
+    }
+    if (hint) {
+      const switched = Boolean(previous) && !models.includes(previous);
+      hint.textContent = switched
+        ? `已获取 ${models.length} 个模型；原来保存的「${previous}」不在列表中，已选中「${select?.value ?? ""}」，点「保存设置」后生效`
+        : `已获取 ${models.length} 个模型，点「保存设置」后生效`;
+    }
+  } catch (error) {
+    if (hint) {
+      hint.textContent = `获取模型失败：${error.message}`;
+      hint.className = "hint hint-error";
+    }
+  } finally {
+    button.disabled = false;
+    button.textContent = "获取模型";
+  }
 }
 
 async function testProvider(kind, button, options = {}) {
