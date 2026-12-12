@@ -158,3 +158,34 @@ test("用户数据损坏时拒绝启动而不是当作空库", async () => {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+test("用户自己修改密码：校验当前密码、拒绝相同密码并持久化", async () => {
+  const { dir, store } = await makeStore();
+  try {
+    const admin = await store.setup({
+      username: "admin",
+      displayName: "管理员",
+      password: "admin-password-1",
+    });
+    await assert.rejects(
+      () => store.changeOwnPassword(admin.id, "wrong-password", "new-password-1"),
+      (error: { code?: string }) => error.code === "PASSWORD_INCORRECT",
+    );
+    await assert.rejects(
+      () => store.changeOwnPassword(admin.id, "admin-password-1", "admin-password-1"),
+      (error: { code?: string }) => error.code === "PASSWORD_UNCHANGED",
+    );
+    await assert.rejects(
+      () => store.changeOwnPassword(admin.id, "admin-password-1", "short"),
+      (error: { code?: string }) => error.code === "PASSWORD_INVALID",
+    );
+    const view = await store.changeOwnPassword(admin.id, "admin-password-1", "new-password-1");
+    assert.equal(view.id, admin.id);
+    assert.equal(await store.verify("admin", "admin-password-1"), null);
+    assert.ok(await store.verify("admin", "new-password-1"));
+    // 新密码写进了 users.json，重启后仍然有效。
+    const reloaded = new UserStore(path.join(dir, "data", "users.json"), silentLogger);
+    assert.ok(await reloaded.verify("admin", "new-password-1"));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
