@@ -11,7 +11,13 @@ test("任务局部修改：替换指定分镜并自动重新拼接成片", { tim
   const dir = await makeTempDir();
   const config = makeTestConfig(dir, {
     video: { fps: 24, width: 360, height: 640 },
-    videoGen: { provider: "none" },
+    // 局部修改只支持百炼视频编辑模型；这里显式选择百炼，避免受默认渠道变化影响。
+    videoGen: {
+      channel: "bailian-wan3",
+      provider: "none",
+      protocol: "dashscope",
+      baseUrl: "https://dashscope.aliyuncs.com",
+    },
   });
   const jobs = new JobManager(config, silentLogger, () => ({
     edit: async (request) => {

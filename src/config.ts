@@ -2,7 +2,12 @@ import path from "node:path";
 import fs from "node:fs";
 import { AppError } from "./errors.js";
 import { TTS_PROVIDER_NAMES } from "./types.js";
-import { DASHSCOPE_IMAGE_BASE_URL, DEFAULT_IMAGE_GEN_MODEL } from "./imagegen/models.js";
+import {
+  AIRONGCE_IMAGE_BASE_URL,
+  AIRONGCE_IMAGE_DEFAULT_SIZE,
+  DEFAULT_AIRONGCE_IMAGE_MODEL,
+  DASHSCOPE_IMAGE_BASE_URL,
+} from "./imagegen/models.js";
 import type {
   AppConfig,
   ScriptProviderName,
@@ -194,20 +199,20 @@ export const DEFAULT_CONFIG: AppConfig = {
     allowUnmatched: false,
   },
   videoGen: {
-    // 默认接阿里百炼（DashScope）的 Wan 视频模型，API Key 由用户在设置页填写。
-    channel: "bailian-wan3",
+    // 设置页收敛到 AIRONGCE：用户只需填 API Key 并选择模型，其余参数固定。
+    channel: "airongce-seedance",
     provider: "http",
-    // auto：默认地址是百炼时走 DashScope 异步协议，其他地址仍按通用契约，兼容旧配置。
+    // auto 让只改地址的旧配置仍能按地址推断渠道；地址是 AIRONGCE 时下面会固定成 airongce。
     protocol: "auto",
-    baseUrl: DASHSCOPE_VIDEO_BASE_URL,
-    model: "wan3.0-video",
+    baseUrl: AIRONGCE_VIDEO_BASE_URL,
+    model: AIRONGCE_VIDEO_MODEL_OPTIONS[0]!.id,
     resolution: "",
     ratio: "",
     editModel: "wan2.7-videoedit",
-    submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
-    pollPath: DASHSCOPE_VIDEO_POLL_PATH,
-    pollIntervalMs: 3000,
-    timeoutMs: 300_000,
+    submitPath: AIRONGCE_VIDEO_SUBMIT_PATH,
+    pollPath: AIRONGCE_VIDEO_POLL_PATH,
+    pollIntervalMs: 10_000,
+    timeoutMs: 900_000,
     clipDurationSec: 5,
     resultPath: "",
     fallbackToMaterials: true,
@@ -215,16 +220,14 @@ export const DEFAULT_CONFIG: AppConfig = {
     publicAssetToken: "",
   },
   imageGen: {
-    // 角色参考图默认接阿里百炼 Qwen-Image；只填 API Key 即可，地址固定默认到百炼，
-    // 不再沿用视频/聚合平台的地址（否则百炼 Key 会被发到聚合平台并返回 401）。
-    provider: "bailian",
-    baseUrl: DASHSCOPE_IMAGE_BASE_URL,
+    // 角色参考图默认接 AIRONGCE；网页固定这一家，只填 API Key 并选择模型。
+    provider: "airongce",
+    baseUrl: AIRONGCE_IMAGE_BASE_URL,
     apiKey: undefined,
-    model: DEFAULT_IMAGE_GEN_MODEL,
-    size: "1152*1536",
-    negativePrompt:
-      "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲。",
-    promptExtend: true,
+    model: DEFAULT_AIRONGCE_IMAGE_MODEL,
+    size: AIRONGCE_IMAGE_DEFAULT_SIZE,
+    negativePrompt: "",
+    promptExtend: false,
     timeoutMs: 300_000,
   },
   lipsync: {
@@ -297,9 +300,9 @@ export function isVideoEditSupported(videoGen: AppConfig["videoGen"]): boolean {
   return videoGen.channel === "bailian-wan3" || isDashscopeBaseUrl(videoGen.baseUrl);
 }
 
-/** 角色参考图生成是否可用：选择百炼并填写 API Key。 */
+/** 角色参考图生成是否可用：AIRONGCE/旧百炼配置已填写 API Key。 */
 export function isImageGenEnabled(imageGen: AppConfig["imageGen"]): boolean {
-  return imageGen.provider === "bailian" && Boolean(imageGen.apiKey);
+  return (imageGen.provider === "airongce" || imageGen.provider === "bailian") && Boolean(imageGen.apiKey);
 }
 
 const VIDEO_GEN_PROTOCOLS = ["auto", "dashscope", "generic", "seedance", "airongce"] as const;
@@ -451,6 +454,10 @@ export const VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] = [
     referenceImagesSupported: true,
   },
 ];
+
+/** 设置页只暴露 AIRONGCE；其他渠道保留在配置层用于旧配置兼容与自定义接口。 */
+export const SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] =
+  VIDEO_GEN_CHANNEL_OPTIONS.filter((option) => option.channel === "airongce-seedance");
 
 export function videoGenChannelOption(channel: VideoGenChannel): VideoGenChannelOption | undefined {
   return VIDEO_GEN_CHANNEL_OPTIONS.find((option) => option.channel === channel);
@@ -927,8 +934,11 @@ export function finalizeConfig(config: AppConfig, cwd: string): AppConfig {
     ),
   ];
   config.imageGen.baseUrl = config.imageGen.baseUrl.trim().replace(/\/+$/, "");
-  // 留空表示使用百炼默认地址；绝不能回退到 videoGen.baseUrl，百炼 Key 不能用于聚合平台。
-  if (!config.imageGen.baseUrl) config.imageGen.baseUrl = DASHSCOPE_IMAGE_BASE_URL;
+  // 留空表示使用当前供应商的默认地址；绝不能回退到 videoGen.baseUrl。
+  if (!config.imageGen.baseUrl) {
+    config.imageGen.baseUrl =
+      config.imageGen.provider === "airongce" ? AIRONGCE_IMAGE_BASE_URL : DASHSCOPE_IMAGE_BASE_URL;
+  }
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(config.imageGen.baseUrl)) {
     config.imageGen.baseUrl = `https://${config.imageGen.baseUrl}`;
   }
@@ -1068,7 +1078,8 @@ function normalizeVideoGenProtocol(config: AppConfig): void {
   migrateLegacySeedance(config);
   normalizeOneApiLumi(config);
   // AIRONGCE 只保留文档公开的三款模型；旧配置里的 Seedance 2.0/Fast 或手填路径一律收回。
-  if (config.videoGen.channel === "airongce-seedance" || isAirongceBaseUrl(config.videoGen.baseUrl)) {
+  if (isAirongceBaseUrl(config.videoGen.baseUrl)) {
+    config.videoGen.channel = "airongce-seedance";
     config.videoGen.baseUrl = AIRONGCE_VIDEO_BASE_URL;
     config.videoGen.protocol = "airongce";
     config.videoGen.submitPath = AIRONGCE_VIDEO_SUBMIT_PATH;

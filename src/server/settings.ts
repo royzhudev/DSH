@@ -9,6 +9,7 @@ import {
   AIRONGCE_VIDEO_POLL_PATH,
   AIRONGCE_VIDEO_SUBMIT_PATH,
   DEFAULT_CONFIG,
+  SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS,
   VIDEO_GEN_CHANNEL_OPTIONS,
   loadConfig,
   videoGenChannelFields,
@@ -18,7 +19,13 @@ import {
 } from "../config.js";
 import type { Logger } from "../logger.js";
 import type { AppConfig, VideoGenChannel } from "../types.js";
-import { IMAGE_GEN_MODEL_OPTIONS, type ImageGenModelOption } from "../imagegen/models.js";
+import {
+  AIRONGCE_IMAGE_BASE_URL,
+  AIRONGCE_IMAGE_DEFAULT_SIZE,
+  AIRONGCE_IMAGE_MODEL_OPTIONS,
+  DEFAULT_AIRONGCE_IMAGE_MODEL,
+  type ImageGenModelOption,
+} from "../imagegen/models.js";
 import { ensureDir } from "../util/fs.js";
 
 /** 每用户可编辑的个人设置：模型 API Key、音色、画面渠道与个人偏好。 */
@@ -83,7 +90,7 @@ export interface SettingsView {
   /** 可选渠道及其自动生成参数，前端据此切换并回填表单。 */
   videoGenChannels: readonly VideoGenChannelOption[];
   imageGen: Record<string, unknown> & { apiKeySet: boolean; apiKeyHint?: string };
-  /** 阿里百炼可切换的文生图模型；前端据此渲染下拉框并显示模型说明。 */
+  /** AIRONGCE 可切换的文生图模型；前端据此渲染下拉框并显示模型说明。 */
   imageGenModels: readonly ImageGenModelOption[];
   lipsync: Record<string, unknown> & { apiKeySet: boolean; apiKeyHint?: string };
   server: { host: string; port: number; publicBaseUrl: string };
@@ -135,9 +142,9 @@ export function serializeSettings(
     subtitles: sections.subtitles,
     materials: sections.materials,
     videoGen: sections.videoGen as SettingsView["videoGen"],
-    videoGenChannels: VIDEO_GEN_CHANNEL_OPTIONS,
+    videoGenChannels: SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS,
     imageGen: sections.imageGen as SettingsView["imageGen"],
-    imageGenModels: IMAGE_GEN_MODEL_OPTIONS,
+    imageGenModels: AIRONGCE_IMAGE_MODEL_OPTIONS,
     lipsync: sections.lipsync as SettingsView["lipsync"],
     server: {
       host: config.server.host,
@@ -232,6 +239,33 @@ function migrateScriptOverlay(overlay: Overlay): Overlay {
       provider: "auto",
       baseUrl: AIRONGCE_SCRIPT_BASE_URL,
       model: AIRONGCE_SCRIPT_DEFAULT_MODEL,
+    },
+  };
+}
+
+/**
+ * 旧版角色图配置是百炼 Qwen-Image；网页已固定为 AIRONGCE，读取时迁到 AIRONGCE 默认值。
+ * 两家平台的 Key 不通用，因此不保留旧 Key，必须让用户填 AIRONGCE 令牌，避免第一次生成才报 401。
+ */
+function migrateImageGenOverlay(overlay: Overlay): Overlay {
+  const image = overlay.imageGen;
+  if (!image) return overlay;
+  const provider = typeof image.provider === "string" ? image.provider.trim().toLowerCase() : "";
+  const baseUrl = typeof image.baseUrl === "string" ? image.baseUrl.trim().replace(/\/+$/, "") : "";
+  // 只迁明确写入了旧平台（百炼/不使用）或旧地址的设置；只存 Key 的新配置不能误清。
+  if (!provider && !baseUrl) return overlay;
+  if (provider === "airongce" && (!baseUrl || baseUrl === AIRONGCE_IMAGE_BASE_URL)) return overlay;
+  return {
+    ...overlay,
+    imageGen: {
+      ...image,
+      provider: "airongce",
+      baseUrl: AIRONGCE_IMAGE_BASE_URL,
+      model: DEFAULT_AIRONGCE_IMAGE_MODEL,
+      size: AIRONGCE_IMAGE_DEFAULT_SIZE,
+      negativePrompt: "",
+      promptExtend: false,
+      apiKey: "",
     },
   };
 }
@@ -385,6 +419,7 @@ export class SettingsStore {
 
   async load(): Promise<void> {
     let scriptMigration = false;
+    let imageGenMigration = false;
     try {
       const raw = await fsp.readFile(this.options.settingsPath, "utf8");
       const parsed = JSON.parse(raw) as unknown;
@@ -392,6 +427,9 @@ export class SettingsStore {
         const loaded = mergeOverlay({}, parsed, PERSONAL_SECTIONS);
         this.overlay = migrateScriptOverlay(loaded);
         scriptMigration = this.overlay !== loaded;
+        const afterScript = this.overlay;
+        this.overlay = migrateImageGenOverlay(afterScript);
+        imageGenMigration = this.overlay !== afterScript;
         if (typeof parsed.updatedAt === "string") this.updatedAt = parsed.updatedAt;
       }
     } catch (error) {
@@ -410,13 +448,13 @@ export class SettingsStore {
       };
       await this.persist(this.overlay);
     }
-    // 迁移后的脚本地址要落盘，否则每次启动都会重新迁移并覆盖用户之后选的模型。
-    if (scriptMigration) {
+    // 迁移后的脚本/角色图地址要落盘，否则每次启动都会重新迁移并覆盖用户之后选的模型。
+    if (scriptMigration || imageGenMigration) {
       await this.persist({
         ...this.overlay,
         ...(this.updatedAt ? { updatedAt: this.updatedAt } : {}),
       }).catch((error: unknown) => {
-        this.options.logger.warn(`脚本模型设置迁移保存失败：${String(error)}`);
+        this.options.logger.warn(`脚本/角色图设置迁移保存失败：${String(error)}`);
       });
     }
   }

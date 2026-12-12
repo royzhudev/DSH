@@ -195,7 +195,7 @@ test("loadConfig 接受大小写混写的供应商名并统一成小写", async 
     JSON.stringify({
       script: { provider: "OFFLINE" },
       tts: { provider: " BAILIAN ", fallback: "SILENT" },
-      videoGen: { provider: "HTTP", protocol: "DASHSCOPE" },
+      videoGen: { provider: "HTTP", protocol: "DASHSCOPE", baseUrl: "https://dashscope.aliyuncs.com" },
     }),
     "utf8",
   );
@@ -239,12 +239,13 @@ test("loadConfig 旧版没有 channel 的自定义画面地址仍按 custom 解�
   assert.equal(config.videoGen.model, "custom-video-model");
 });
 
-test("loadConfig 默认画面渠道是阿里百炼 wan3.0-video", async () => {
+test("loadConfig 默认画面渠道是 AIRONGCE", async () => {
   const dir = await makeTempDir();
   const config = loadConfig({ cwd: dir, env: {} });
-  assert.equal(config.videoGen.channel, "bailian-wan3");
-  assert.equal(config.videoGen.model, "wan3.0-video");
-  assert.equal(config.videoGen.protocol, "auto");
+  assert.equal(config.videoGen.channel, "airongce-seedance");
+  assert.equal(config.videoGen.model, "seedance2.0-mini");
+  assert.equal(config.videoGen.protocol, "airongce");
+  assert.equal(config.videoGen.baseUrl, "https://one.airongce.com");
 });
 
 test("loadConfig 把旧版 AIRONGCE HTTP 地址迁到 HTTPS，并识别新域名", async () => {

@@ -211,10 +211,11 @@ test(
     assert.match(scriptText, /videogen-public-base-url/);
     assert.match(scriptText, /data-test="douyin"/);
     assert.match(scriptText, /segment-edit-dialog/);
-    assert.match(scriptText, /imagegen-preset/);
+    assert.match(scriptText, /imagegen-model-fetch/);
     assert.match(scriptText, /imagegen-model/);
     assert.match(scriptText, /imagegen-model-hint/);
-    assert.match(scriptText, /imagegen-base-url/);
+    assert.doesNotMatch(scriptText, /id="imagegen-provider"/);
+    assert.match(scriptText, /\/api\/settings\/imagegen\/models/);
     assert.match(scriptText, /script-model-fetch/);
     assert.match(scriptText, /\/api\/settings\/script\/models/);
     // 脚本供应商收敛为 AIRONGCE，设置页不再提供供应商下拉框。
@@ -244,23 +245,19 @@ test(
     assert.equal(initial.settings.script.provider, "offline");
     assert.equal(initial.settings.script.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
     assert.equal(initial.settings.script.model, AIRONGCE_SCRIPT_DEFAULT_MODEL);
-    assert.equal(initial.settings.videoGen.channel, "bailian-wan3");
-    assert.equal(initial.settings.videoGen.model, "wan3.0-video");
-    const seedanceChannel = initial.settings.videoGenChannels.find(
-      (item) => item.channel === "aggregator-seedance2",
+    assert.equal(initial.settings.videoGen.channel, "airongce-seedance");
+    assert.equal(initial.settings.videoGen.model, "seedance2.0-mini");
+    assert.deepEqual(
+      initial.settings.videoGenChannels.map((item) => item.channel),
+      ["airongce-seedance"],
     );
-    assert.equal(seedanceChannel?.fields?.model, "doubao-seedance-2-5-260628");
-    assert.equal(seedanceChannel?.fields?.protocol, "seedance");
-    assert.equal(seedanceChannel?.models?.length, 4);
-    assert.equal(initial.settings.imageGen.baseUrl, "https://dashscope.aliyuncs.com");
-    assert.ok(
-      initial.settings.imageGenModels.some((item) => item.id === "qwen-image-3.0-pro"),
+    assert.equal(initial.settings.imageGen.provider, "airongce");
+    assert.equal(initial.settings.imageGen.baseUrl, "https://one.airongce.com/v1");
+    assert.equal(initial.settings.imageGen.model, "wan2.7-image");
+    assert.deepEqual(
+      initial.settings.imageGenModels.map((item) => item.id).sort(),
+      ["wan2.7-image", "wan2.7-image-pro"],
     );
-    assert.ok(
-      initial.settings.imageGenModels.some((item) => item.id === "qwen-image-2.1-turbo"),
-    );
-    const qwen21 = initial.settings.imageGenModels.find((item) => item.id === "qwen-image-2.1-pro");
-    assert.equal(qwen21?.supportsNegativePrompt, false);
     const airongceChannel = initial.settings.videoGenChannels.find(
       (item) => item.channel === "airongce-seedance",
     );
@@ -272,9 +269,9 @@ test(
       script: { provider: "offline", model: "ui-model" },
       tts: { enabled: false, provider: "silent" },
       imageGen: {
-        provider: "bailian",
-        model: "qwen-image-3.0-pro",
-        size: "1152*1536",
+        provider: "airongce",
+        model: "wan2.7-image",
+        size: "2K",
         apiKey: "sk-image-abcdef",
       },
       lipsync: { enabled: false, provider: "dashscope" },
@@ -291,9 +288,9 @@ test(
     assert.equal(updated.settings.script.model, "ui-model");
     assert.equal(updated.settings.tts.provider, "silent");
     assert.equal(updated.settings.tts.enabled, false);
-    assert.equal(updated.settings.imageGen.provider, "bailian");
-    assert.equal(updated.settings.imageGen.model, "qwen-image-3.0-pro");
-    assert.equal(updated.settings.imageGen.size, "1152*1536");
+    assert.equal(updated.settings.imageGen.provider, "airongce");
+    assert.equal(updated.settings.imageGen.model, "wan2.7-image");
+    assert.equal(updated.settings.imageGen.size, "2K");
     assert.equal(updated.settings.imageGen.apiKeySet, true);
     assert.equal(updated.settings.lipsync.enabled, false);
     assert.equal(updated.settings.lipsync.provider, "dashscope");
@@ -312,7 +309,7 @@ test(
     assert.equal(settingsText.includes('"apiKeySet": true'), true);
 
     const invalid = await jsonRequest(request, `${app.url}/api/settings`, {
-      videoGen: { provider: "http", pollPath: "/api/v1/tasks" },
+      videoGen: { provider: "bogus" },
     }, "PUT");
     assert.equal(invalid.status, 400);
 

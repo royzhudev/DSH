@@ -17,6 +17,11 @@ import {
   effectiveRedirectUri,
   SettingsStore,
 } from "../../src/server/settings.js";
+import {
+  AIRONGCE_IMAGE_BASE_URL,
+  AIRONGCE_IMAGE_DEFAULT_SIZE,
+  DEFAULT_AIRONGCE_IMAGE_MODEL,
+} from "../../src/imagegen/models.js";
 import { makeTempDir, makeTestConfig } from "../helpers.js";
 
 async function makeStore(dir: string) {
@@ -95,7 +100,7 @@ test("SettingsStore 拒绝非法配置并保留原设置", async () => {
     (error: unknown) => error instanceof AppError && error.status === 400,
   );
   await assert.rejects(
-    store.update({ videoGen: { provider: "http", pollPath: "/api/v1/tasks" } }),
+    store.update({ videoGen: { provider: "bogus" } }),
     (error: unknown) => error instanceof AppError && error.status === 400,
   );
   assert.equal(config.tts.provider, "silent");
@@ -143,9 +148,11 @@ test("SettingsStore 选中 One API Lumi 渠道后只填 API Key，模型可切�
   assert.equal(config.videoGen.apiKey, "sk-lumi");
   assert.equal(saved.videoGen.apiKeySet, true);
   assert.equal(saved.videoGen.model, "doubao-seedance-2-5-260628");
-  const lumi = saved.videoGenChannels.find((item) => item.channel === "aggregator-seedance2");
-  assert.equal(lumi?.fields?.model, "doubao-seedance-2-5-260628");
-  assert.equal(lumi?.models?.length, 4);
+  // 设置页只下发 AIRONGCE，其他渠道仅在服务端保留用于旧配置兼容与自定义接口。
+  assert.deepEqual(
+    saved.videoGenChannels.map((item) => item.channel),
+    ["airongce-seedance"],
+  );
 
   // 同一渠道下切换模型：只额外传 model，其余参数仍自动生成。
   await store.update({
@@ -387,6 +394,67 @@ test("SettingsStore 把旧 OpenAI 脚本地址迁到 AIRONGCE 并落盘", async 
   };
   assert.equal(persisted.script?.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
   assert.equal(persisted.script?.model, AIRONGCE_SCRIPT_DEFAULT_MODEL);
+});
+
+test("SettingsStore 把旧百炼角色图配置迁到 AIRONGCE，并清掉平台不通用 Key", async () => {
+  const dir = await makeTempDir();
+  const config = makeTestConfig(dir);
+  await fs.mkdir(path.dirname(config.settingsFile), { recursive: true });
+  await fs.writeFile(
+    config.settingsFile,
+    JSON.stringify({
+      imageGen: {
+        provider: "bailian",
+        baseUrl: "https://dashscope.aliyuncs.com",
+        model: "qwen-image-3.0-pro",
+        size: "1152*1536",
+        apiKey: "sk-old-bailian",
+      },
+    }),
+    { mode: 0o600 },
+  );
+  const store = new SettingsStore(config, {
+    settingsPath: config.settingsFile,
+    cwd: dir,
+    env: {},
+    logger: silentLogger,
+  });
+
+  const view = await store.view();
+  assert.equal(view.imageGen.provider, "airongce");
+  assert.equal(view.imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(view.imageGen.model, DEFAULT_AIRONGCE_IMAGE_MODEL);
+  assert.equal(view.imageGen.size, AIRONGCE_IMAGE_DEFAULT_SIZE);
+  assert.equal(view.imageGen.apiKeySet, false);
+
+  const persisted = JSON.parse(await fs.readFile(config.settingsFile, "utf8")) as {
+    imageGen?: { provider?: string; baseUrl?: string; model?: string; apiKey?: string };
+  };
+  assert.equal(persisted.imageGen?.provider, "airongce");
+  assert.equal(persisted.imageGen?.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(persisted.imageGen?.model, DEFAULT_AIRONGCE_IMAGE_MODEL);
+  assert.equal(persisted.imageGen?.apiKey, "");
+});
+
+test("SettingsStore 不会迁移只存 AIRONGCE Key、未写旧平台的配置", async () => {
+  const dir = await makeTempDir();
+  const config = makeTestConfig(dir);
+  await fs.mkdir(path.dirname(config.settingsFile), { recursive: true });
+  await fs.writeFile(
+    config.settingsFile,
+    JSON.stringify({ imageGen: { apiKey: "sk-airongce" } }),
+    { mode: 0o600 },
+  );
+  const store = new SettingsStore(config, {
+    settingsPath: config.settingsFile,
+    cwd: dir,
+    env: {},
+    logger: silentLogger,
+  });
+  const view = await store.view();
+  assert.equal(view.imageGen.provider, "airongce");
+  assert.equal(view.imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(view.imageGen.apiKeySet, true);
 });
 
 test("SettingsStore 保存脚本设置时固定 AIRONGCE 地址，保留在线选择的模型", async () => {

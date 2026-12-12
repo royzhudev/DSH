@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { AirongceImageProvider } from "../../src/imagegen/airongce.js";
 import { DashScopeImageProvider } from "../../src/imagegen/dashscope.js";
 import { generateCastImage } from "../../src/cast/imagegen.js";
 import { silentLogger } from "../../src/logger.js";
@@ -242,6 +243,124 @@ test("图像生成：角色参考图地址默认百炼，不沿用视频聚合�
     assert.equal(
       requested[0],
       "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("图像生成：AIRONGCE 只发模型、提示词和 2K 尺寸，并下载外部图片", { timeout: 60_000 }, async () => {
+  const dir = await makeTempDir();
+  const source = path.join(dir, "source.png");
+  await generateTestImage(source, { size: "240x320" });
+  const requests: Array<{ url: string; body?: Record<string, unknown> }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "https://one.airongce.com/v1/images/generations") {
+      requests.push({ url, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      return new Response(
+        JSON.stringify({ data: [{ url: "https://oss.test/out.png" }] }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url === "https://oss.test/out.png") {
+      return new Response(new Uint8Array(await fs.readFile(source)), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    }
+    throw new Error(`unexpected request ${url}`);
+  };
+  const output = path.join(dir, "generated.png");
+  try {
+    const provider = new AirongceImageProvider(
+      {
+        provider: "airongce",
+        baseUrl: "https://one.airongce.com/v1",
+        apiKey: "sk-airongce",
+        model: "wan2.7-image",
+        size: "2K",
+        negativePrompt: "",
+        promptExtend: false,
+        timeoutMs: 30_000,
+      },
+      silentLogger,
+      { fetchImpl },
+    );
+    const result = await provider.generate("25 岁女性，米色风衣", output);
+    assert.equal(result.provider, "airongce");
+    assert.equal(result.model, "wan2.7-image");
+    assert.equal(result.width, 240);
+    assert.equal(result.height, 320);
+    assert.equal(requests.length, 1);
+    const body = requests[0]!.body as Record<string, unknown>;
+    assert.deepEqual(body, {
+      model: "wan2.7-image",
+      prompt: "25 岁女性，米色风衣",
+      n: 1,
+      size: "2K",
+    });
+    assert.equal((await fs.stat(output)).size > 0, true);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("图像生成：AIRONGCE 缺 Key 时直接提示，不发请求", { timeout: 30_000 }, async () => {
+  const dir = await makeTempDir();
+  let called = false;
+  const provider = new AirongceImageProvider(
+    {
+      provider: "airongce",
+      baseUrl: "https://one.airongce.com/v1",
+      model: "wan2.7-image",
+      size: "2K",
+      negativePrompt: "",
+      promptExtend: false,
+      timeoutMs: 10_000,
+    },
+    silentLogger,
+    {
+      fetchImpl: async () => {
+        called = true;
+        return new Response("{}", { status: 200 });
+      },
+    },
+  );
+  try {
+    await assert.rejects(() => provider.generate("一个角色", path.join(dir, "out.png")), /API Key/);
+    assert.equal(called, false);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("图像生成：AIRONGCE 鉴权失败提示检查令牌分组", { timeout: 30_000 }, async () => {
+  const dir = await makeTempDir();
+  const provider = new AirongceImageProvider(
+    {
+      provider: "airongce",
+      baseUrl: "https://one.airongce.com/v1",
+      apiKey: "sk-bad",
+      model: "wan2.7-image",
+      size: "2K",
+      negativePrompt: "",
+      promptExtend: false,
+      timeoutMs: 10_000,
+    },
+    silentLogger,
+    {
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { message: "Invalid token" } }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        }),
+    },
+  );
+  try {
+    await assert.rejects(
+      () => provider.generate("一个角色", path.join(dir, "out.png")),
+      /AIRONGCE 图像生成鉴权失败.*令牌分组/,
     );
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

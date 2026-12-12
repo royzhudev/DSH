@@ -120,8 +120,10 @@ export class DashScopeImageProvider {
     }
     const url = new URL(DASHSCOPE_IMAGE_GENERATION_PATH, this.baseUrl);
     const option = imageGenModelOption(this.model);
+    const configuredSize = this.settings.size.trim();
     const parameters: Record<string, unknown> = {
-      size: this.settings.size,
+      // 旧百炼配置仍按像素尺寸发送；AIRONGCE 默认的 2K 不能直接用于百炼接口。
+      size: /^\d+\s*\*\s*\d+$/.test(configuredSize) ? configuredSize : "1152*1536",
       n: 1,
       prompt_extend: this.settings.promptExtend,
       watermark: false,
