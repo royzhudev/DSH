@@ -3369,7 +3369,7 @@ async function renderSettings() {
     <section class="page-head">
       <p class="eyebrow">Settings</p>
       <h2>设置</h2>
-      <p>配置你自己的脚本模型、AI 画面、AI 角色图、口型同步与配音参数；保存后对新任务生效，正在运行的任务使用创建时的配置。${isAdmin ? "邮件通道、注册开关与抖音应用凭证在下方「平台设置」里统一配置。" : ""}</p>
+      <p>配置你自己的脚本模型、AI 画面、AI 角色图、口型同步与配音参数；保存后对新任务生效，正在运行的任务使用创建时的配置。您可以点击 <a class="settings-register-link" href="https://one.airongce.com" target="_blank" rel="noopener noreferrer">one.airongce.com</a>，注册后获取 API-KEY。${isAdmin ? "邮件通道、注册开关与抖音应用凭证在下方「平台设置」里统一配置。" : ""}</p>
     </section>
 
     <div class="settings-layout">

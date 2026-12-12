@@ -518,6 +518,17 @@ svg {
   font-size: 14px;
 }
 
+.page-head p a.settings-register-link {
+  color: var(--brand);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.page-head p a.settings-register-link:hover {
+  color: var(--brand-strong);
+}
+
 .section-title {
   display: flex;
   align-items: center;
