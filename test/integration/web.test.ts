@@ -186,7 +186,11 @@ test(
     const home = await request(`${app.url}/`);
     assert.equal(home.status, 200);
     assert.match(home.headers.get("content-type") ?? "", /text\/html/);
-    assert.match(await home.text(), /视频创作智能体/);
+    const homeHtml = await home.text();
+    assert.match(homeHtml, /视频创作智能体/);
+    // 静态资源版本用于强制刷新旧缓存；发布 UI 改动时必须同步更新。
+    assert.match(homeHtml, /\/js\/app\.js\?v=\d{8}/);
+    assert.match(homeHtml, /\/styles\.css\?v=\d{8}/);
 
     const css = await request(`${app.url}/styles.css`);
     assert.equal(css.status, 200);
