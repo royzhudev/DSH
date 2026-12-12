@@ -95,7 +95,7 @@ test("SettingsStore 拒绝非法配置并保留原设置", async () => {
     (error: unknown) => error instanceof AppError && error.status === 400,
   );
   await assert.rejects(
-    store.update({ videoGen: { provider: "http", pollPath: "/api/v1/tasks" } }),
+    store.update({ videoGen: { provider: "bogus" } }),
     (error: unknown) => error instanceof AppError && error.status === 400,
   );
   assert.equal(config.tts.provider, "silent");
@@ -143,9 +143,11 @@ test("SettingsStore 选中 One API Lumi 渠道后只填 API Key，模型可切�
   assert.equal(config.videoGen.apiKey, "sk-lumi");
   assert.equal(saved.videoGen.apiKeySet, true);
   assert.equal(saved.videoGen.model, "doubao-seedance-2-5-260628");
-  const lumi = saved.videoGenChannels.find((item) => item.channel === "aggregator-seedance2");
-  assert.equal(lumi?.fields?.model, "doubao-seedance-2-5-260628");
-  assert.equal(lumi?.models?.length, 4);
+  // 设置页只下发 AIRONGCE，其他渠道仅在服务端保留用于旧配置兼容与自定义接口。
+  assert.deepEqual(
+    saved.videoGenChannels.map((item) => item.channel),
+    ["airongce-seedance"],
+  );
 
   // 同一渠道下切换模型：只额外传 model，其余参数仍自动生成。
   await store.update({

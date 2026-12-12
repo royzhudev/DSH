@@ -40,7 +40,11 @@ test("视频局部编辑：上传分镜、提交编辑任务、保留原音轨�
   const config = makeTestConfig(dir, {
     video: { fps: 24 },
     videoGen: {
+      channel: "bailian-wan3",
+      protocol: "dashscope",
       baseUrl: "https://dashscope.test",
+      submitPath: "/api/v1/services/aigc/video-generation/video-synthesis",
+      pollPath: "/api/v1/tasks/{id}",
       editModel: "wan2.7-videoedit",
       apiKey: "test-key",
       pollIntervalMs: 200,

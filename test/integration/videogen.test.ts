@@ -17,7 +17,9 @@ test(
     const config = makeTestConfig(dir, {
       script: { provider: "offline", targetDurationSec: 12, maxSegments: 3 },
       videoGen: {
+        channel: "custom",
         provider: "http",
+        protocol: "generic",
         baseUrl: "http://127.0.0.1:1",
         model: "fake-model",
         submitPath: "/v1/videos/generations",
@@ -63,7 +65,9 @@ test(
     const config = makeTestConfig(dir, {
       script: { provider: "offline", targetDurationSec: 12, maxSegments: 3 },
       videoGen: {
+        channel: "custom",
         provider: "http",
+        protocol: "generic",
         baseUrl: "http://127.0.0.1:1",
         model: "fake-model",
         submitPath: "/v1/videos/generations",
@@ -202,7 +206,9 @@ test(
     const config = makeTestConfig(dir, {
       script: { provider: "offline", targetDurationSec: 16, maxSegments: 4 },
       videoGen: {
+        channel: "custom",
         provider: "http",
+        protocol: "generic",
         baseUrl: "http://127.0.0.1:1",
         model: "fake-model",
         submitPath: "/v1/videos/generations",
@@ -259,7 +265,9 @@ test(
     const config = makeTestConfig(dir, {
       script: { provider: "offline", targetDurationSec: 20, maxSegments: 4 },
       videoGen: {
+        channel: "custom",
         provider: "http",
+        protocol: "generic",
         baseUrl: "http://127.0.0.1:1",
         model: "fake-model",
         submitPath: "/v1/videos/generations",

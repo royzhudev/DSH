@@ -362,6 +362,8 @@ test("HTTP 视频：任务完成却没解析到地址时，提示可配置视频
     const config = makeTestConfig(dir);
     config.videoGen = {
       ...config.videoGen,
+      channel: "custom",
+      protocol: "generic",
       provider: "http",
       baseUrl: "http://videogen.test",
       model: "video-model",

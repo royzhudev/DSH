@@ -194,20 +194,20 @@ export const DEFAULT_CONFIG: AppConfig = {
     allowUnmatched: false,
   },
   videoGen: {
-    // 默认接阿里百炼（DashScope）的 Wan 视频模型，API Key 由用户在设置页填写。
-    channel: "bailian-wan3",
+    // 设置页收敛到 AIRONGCE：用户只需填 API Key 并选择模型，其余参数固定。
+    channel: "airongce-seedance",
     provider: "http",
-    // auto：默认地址是百炼时走 DashScope 异步协议，其他地址仍按通用契约，兼容旧配置。
+    // auto 让只改地址的旧配置仍能按地址推断渠道；地址是 AIRONGCE 时下面会固定成 airongce。
     protocol: "auto",
-    baseUrl: DASHSCOPE_VIDEO_BASE_URL,
-    model: "wan3.0-video",
+    baseUrl: AIRONGCE_VIDEO_BASE_URL,
+    model: AIRONGCE_VIDEO_MODEL_OPTIONS[0]!.id,
     resolution: "",
     ratio: "",
     editModel: "wan2.7-videoedit",
-    submitPath: DASHSCOPE_VIDEO_SUBMIT_PATH,
-    pollPath: DASHSCOPE_VIDEO_POLL_PATH,
-    pollIntervalMs: 3000,
-    timeoutMs: 300_000,
+    submitPath: AIRONGCE_VIDEO_SUBMIT_PATH,
+    pollPath: AIRONGCE_VIDEO_POLL_PATH,
+    pollIntervalMs: 10_000,
+    timeoutMs: 900_000,
     clipDurationSec: 5,
     resultPath: "",
     fallbackToMaterials: true,
@@ -451,6 +451,10 @@ export const VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] = [
     referenceImagesSupported: true,
   },
 ];
+
+/** 设置页只暴露 AIRONGCE；其他渠道保留在配置层用于旧配置兼容与自定义接口。 */
+export const SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS: readonly VideoGenChannelOption[] =
+  VIDEO_GEN_CHANNEL_OPTIONS.filter((option) => option.channel === "airongce-seedance");
 
 export function videoGenChannelOption(channel: VideoGenChannel): VideoGenChannelOption | undefined {
   return VIDEO_GEN_CHANNEL_OPTIONS.find((option) => option.channel === channel);
@@ -1068,7 +1072,8 @@ function normalizeVideoGenProtocol(config: AppConfig): void {
   migrateLegacySeedance(config);
   normalizeOneApiLumi(config);
   // AIRONGCE 只保留文档公开的三款模型；旧配置里的 Seedance 2.0/Fast 或手填路径一律收回。
-  if (config.videoGen.channel === "airongce-seedance" || isAirongceBaseUrl(config.videoGen.baseUrl)) {
+  if (isAirongceBaseUrl(config.videoGen.baseUrl)) {
+    config.videoGen.channel = "airongce-seedance";
     config.videoGen.baseUrl = AIRONGCE_VIDEO_BASE_URL;
     config.videoGen.protocol = "airongce";
     config.videoGen.submitPath = AIRONGCE_VIDEO_SUBMIT_PATH;

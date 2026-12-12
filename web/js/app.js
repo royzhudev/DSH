@@ -3459,26 +3459,25 @@ async function renderSettings() {
 
       <section class="card settings-card">
         <div class="card-head">
-          <div><div class="card-title">AI 画面生成</div><div class="card-sub">选择模型渠道后只需填写 API Key；AIRONGCE 地址/协议/路径固定，其他预设渠道可手动修改</div></div>
+          <div><div class="card-title">AI 画面生成</div><div class="card-sub">固定使用 AIRONGCE；只需填写 API Key 并选择模型，其余参数自动保持一致</div></div>
           <span class="pill ${s.videoGen.provider === "http" ? "pill-brand" : "pill-soft"}">${s.videoGen.provider === "http" ? (s.videoGen.apiKeySet ? "已启用" : "待填 API Key") : "未启用"}</span>
         </div>
         <div class="card-body">
-          <div class="settings-note">${icon("info", 16)}<span><strong>选择渠道后只需要填 API Key</strong>：模型、接口地址、提交/查询路径、轮询与超时参数会按渠道自动生成；接口地址和协议也可手动修改。阿里百炼走 <code>wan3.0-video</code> 异步视频接口；One API Lumi 走 <code>Seedance 2.5 / 2.0</code> 的 <code>/api/v3/contents/generations/tasks</code> 任务接口。<strong>One API Lumi / AIRONGCE 只接受公网参考图</strong>：通过公网域名/IP 访问本控制台时会自动识别地址，把本地角色/道具图转成带令牌的只读链接；也可在下方手动填写公网素材地址。没有 Key 时任务会在本地预检阶段报错，不会发起付费请求；切换渠道后请换填对应平台的 Key。</span></div>
+          <div class="settings-note">${icon("info", 16)}<span><strong>只需填写 AIRONGCE API 令牌并选择模型</strong>：接口地址、协议、提交/查询路径、轮询与超时参数全部固定，不再显示其他模型渠道。<strong>AIRONGCE 只接受公网 HTTPS 参考图</strong>：通过公网域名/IP 访问本控制台时会自动识别地址，把本地角色/道具图转成带令牌的只读链接；也可在下方手动填写公网素材地址。没有 Key 时任务会在本地预检阶段报错，不会发起付费请求。</span></div>
           <div class="field-grid-2">
             <div class="field">
-              <label for="videogen-channel">模型渠道</label>
-              <select class="select" id="videogen-channel">
-                ${options(videoChannels.map((item) => [item.channel, item.label]), s.videoGen.channel)}
-              </select>
-              <span class="hint" id="videogen-channel-hint">${esc(activeVideoChannel?.description ?? "")}</span>
+              <label>模型渠道</label>
+              <input class="input" id="videogen-channel-display" value="AIRONGCE · Seedance / H3" readonly />
+              <input type="hidden" id="videogen-channel" value="airongce-seedance" />
+              <span class="hint" id="videogen-channel-hint">${esc(activeVideoChannel?.description ?? "AIRONGCE 地址、协议和路径固定，无需填写。")}</span>
             </div>
             <div class="field">
               <label>自动生成参数</label>
-              <span class="hint" id="videogen-auto-hint">选中渠道后模型、路径等参数自动生成；AIRONGCE 地址/协议/路径固定，其他预设渠道可手动覆盖。</span>
+              <span class="hint" id="videogen-auto-hint">模型、路径、轮询与超时参数按 AIRONGCE 自动生成，保持默认即可。</span>
             </div>
           </div>
-          <div id="videogen-key-wrap" ${activeVideoChannel?.channel === "none" ? "hidden" : ""}>
-            ${secretField("videogen-api-key", "API Key（只需填这一项）", { set: s.videoGen.apiKeySet, hint: s.videoGen.apiKeyHint }, "只填所选渠道的 API Key；其余参数由渠道自动生成，切换渠道后请换填对应平台的 Key")}
+          <div id="videogen-key-wrap">
+            ${secretField("videogen-api-key", "API Key（只需填这一项）", { set: s.videoGen.apiKeySet, hint: s.videoGen.apiKeyHint }, "只填 AIRONGCE API 令牌；其余参数由渠道自动生成")}
           </div>
           <div class="field-grid-3" id="videogen-auto-fields" ${activeVideoChannel?.fields ? "" : "hidden"}>
             <div class="field" id="videogen-model-select-wrap" ${videoModelOptions.length ? "" : "hidden"}>
@@ -3939,7 +3938,7 @@ async function renderSettings() {
     updateVideoResolutionOptions(model, "");
     updateVideoRatioOptions(model, "");
   });
-  syncVideoChannel(s.videoGen.channel);
+  syncVideoChannel("airongce-seedance");
 
   const imageModelSelect = document.getElementById("imagegen-model");
   const imageModelHint = document.getElementById("imagegen-model-hint");

@@ -244,14 +244,12 @@ test(
     assert.equal(initial.settings.script.provider, "offline");
     assert.equal(initial.settings.script.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
     assert.equal(initial.settings.script.model, AIRONGCE_SCRIPT_DEFAULT_MODEL);
-    assert.equal(initial.settings.videoGen.channel, "bailian-wan3");
-    assert.equal(initial.settings.videoGen.model, "wan3.0-video");
-    const seedanceChannel = initial.settings.videoGenChannels.find(
-      (item) => item.channel === "aggregator-seedance2",
+    assert.equal(initial.settings.videoGen.channel, "airongce-seedance");
+    assert.equal(initial.settings.videoGen.model, "seedance2.0-mini");
+    assert.deepEqual(
+      initial.settings.videoGenChannels.map((item) => item.channel),
+      ["airongce-seedance"],
     );
-    assert.equal(seedanceChannel?.fields?.model, "doubao-seedance-2-5-260628");
-    assert.equal(seedanceChannel?.fields?.protocol, "seedance");
-    assert.equal(seedanceChannel?.models?.length, 4);
     assert.equal(initial.settings.imageGen.baseUrl, "https://dashscope.aliyuncs.com");
     assert.ok(
       initial.settings.imageGenModels.some((item) => item.id === "qwen-image-3.0-pro"),
@@ -312,7 +310,7 @@ test(
     assert.equal(settingsText.includes('"apiKeySet": true'), true);
 
     const invalid = await jsonRequest(request, `${app.url}/api/settings`, {
-      videoGen: { provider: "http", pollPath: "/api/v1/tasks" },
+      videoGen: { provider: "bogus" },
     }, "PUT");
     assert.equal(invalid.status, 400);
 

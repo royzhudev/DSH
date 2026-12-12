@@ -207,11 +207,13 @@ cp video-agent.config.example.json video-agent.config.json
 
 ### AI 画面生成
 
-`videoGen.channel` 支持 `bailian-wan3`（默认，阿里百炼 Wan 3.0）、`aggregator-seedance2`（One API Lumi 的 Seedance 2.5 / 2.0 / Fast / Mini）、`airongce-seedance`（AIRONGCE 的 seedance2.0-mini / seedance2.5 / MiniMax-H3）、`custom`（自定义 HTTP 网关）和 `none`。在设置页选中渠道后，模型、接口地址、提交/查询路径、轮询与超时参数会按渠道自动生成，**用户只需要填写 API Key（Seedance/AIRONGCE 渠道再选模型，AIRONGCE 还可选分辨率和画面比例）**；AIRONGCE 的地址、协议和路径固定，不能手填；其他预设渠道允许手动覆盖接口地址/协议；选 `custom` 时则需要手填全部参数。切到新渠道后请换填对应平台的 Key。
+设置页「AI 画面生成」只保留 **AIRONGCE** 一家模型渠道：只填 AIRONGCE API 令牌，再选 `seedance2.0-mini`、`seedance2.5`、`MiniMax-H3` 或 `MiniMax-H3:tokease`；分辨率与画面比例保留原来的可选默认值，地址、协议、提交/查询路径、轮询与超时参数全部固定，不再显示其他渠道。
 
-`videoGen.provider` 默认为 `http`，并预置阿里百炼（DashScope）的 Wan 视频模型：服务地址 `https://dashscope.aliyuncs.com`、模型 `wan3.0-video`、提交路径 `/api/v1/services/aigc/video-generation/video-synthesis`、查询路径 `/api/v1/tasks/{id}`。**API Key 需要自己填写**（设置页「AI 画面生成」的 API Key，或 `VIDEOGEN_API_KEY`）；没有 Key 时任务会在本地预检阶段直接报错，不会发起付费请求。不需要 AI 画面时把渠道改为「不使用」。
+`videoGen.channel` 仍接受 `bailian-wan3`、`aggregator-seedance2`、`airongce-seedance`、`custom` 和 `none`，用于旧配置、环境变量、CLI 或自建网关；网页设置保存时固定写入 `airongce-seedance`。
 
-`protocol` 决定请求格式：`auto`（默认）按服务地址与模型名判断——`dashscope.aliyuncs.com` 用阿里百炼异步接口，`one.airongce.com`（兼容旧的 `175.6.32.68:8081`）用 AIRONGCE 协议，`protocol=seedance` 或模型名包含 `Seedance` 时用 One API Lumi 协议，其他地址用下面的通用 HTTP 契约；也可以显式设为 `dashscope`、`seedance`、`airongce` 或 `generic`。设置页预设渠道的接口地址/协议可手动修改（AIRONGCE 除外，入口固定为 `https://one.airongce.com`）。
+`videoGen.provider` 默认为 `http`，默认渠道为 AIRONGCE：服务地址 `https://one.airongce.com`、模型 `seedance2.0-mini`、提交路径 `/v1/videos`、查询路径 `/v1/videos/{id}`。**API Key 需要自己填写**（设置页「AI 画面生成」的 API Key，或 `VIDEOGEN_API_KEY`）；没有 Key 时任务会在本地预检阶段直接报错，不会发起付费请求。需要在单次任务里关闭 AI 画面时，取消创作页的「AI 生成画面」开关即可。
+
+`protocol` 决定请求格式：`auto` 按服务地址与模型名判断——`dashscope.aliyuncs.com` 用阿里百炼异步接口，`one.airongce.com`（兼容旧的 `175.6.32.68:8081`）用 AIRONGCE 协议，`protocol=seedance` 或模型名包含 `Seedance` 时用 One API Lumi 协议，其他地址用下面的通用 HTTP 契约；也可以显式设为 `dashscope`、`seedance`、`airongce` 或 `generic`。网页设置只固定使用 AIRONGCE，入口固定为 `https://one.airongce.com`。
 
 服务地址填的是阿里百炼（`dashscope.aliyuncs.com` / `dashscope-intl.aliyuncs.com`）时会自动纠正成异步写法：协议若是「通用 HTTP 契约」会改回 `dashscope`，提交/查询路径还是通用默认值（`/v1/videos/generations`）也会换成上面的百炼路径；只填域名（少了 `https://`）或把完整接口地址粘进「服务地址」也会被纠正。这样就不会出现平台报 `AccessDenied: current user api does not support synchronous calls`（该接口只支持异步调用，需要 `X-DashScope-Async: enable`）。
 
@@ -273,7 +275,7 @@ H3 有两种请求形状，设置页用两个模型选项区分：`MiniMax-H3`�
 >
 > 成片局部修改用的是百炼视频编辑模型 `wan2.7-videoedit`，走同一个 API Key 与异步任务接口；一次只处理一镜，输出 720P，编辑后会自动保留原分镜音轨。该功能**仅阿里百炼渠道可用**：选 One API Lumi Seedance 渠道时页面会隐藏「局部修改」按钮，接口也会返回 409 提示切换渠道。
 >
-> 接入步骤：设置 → AI 画面生成 → 选择渠道（阿里百炼 Wan 3.0、One API Lumi · Seedance 或 AIRONGCE · Seedance / H3）→ 只填该渠道的 API Key（Seedance/AIRONGCE 再选模型）→ 保存设置 → 点「生成测试视频」。地址、提交/查询路径、轮询与超时参数由渠道自动生成；AIRONGCE 的地址/协议/路径固定，其他预设渠道可手动覆盖接口地址和协议。图生视频通常不需要填公网素材地址，通过公网域名/IP 访问控制台即可自动识别。
+> 接入步骤：设置 → AI 画面生成 → 只填 AIRONGCE API 令牌并选择模型 → 保存设置 → 点「生成测试视频」。地址、协议、提交/查询路径、轮询与超时参数固定，无需填写；图生视频通常不需要填公网素材地址，通过公网域名/IP 访问控制台即可自动识别。
 >
 > 万相 3.0 的请求体是 `{model, input:{prompt, media[]}, parameters:{resolution, ratio, duration}}`：竖屏默认 `720P` + `9:16`，时长 2–30 秒；图生视频首帧放 `media:[{type:"first_frame", url:"data:image/png;base64,..."}]`。早期 Wan 模型仍用 `parameters.size` 与 `input.img_url`。
 >
@@ -315,7 +317,7 @@ GET {baseUrl}{pollPath}    # pollPath 中的 {id} 会替换为任务 ID
 
 状态与地址字段的兼容：除了 `status` / `state` 与 `video_url`，也识别嵌套结构（`data.status`、`data.task.status`、`data.output.video_url`、`output.url`、`videos[0].file_url` 等）与数组；封面、缩略图字段会被跳过。任务已完成但没解析到地址时，错误信息会带上响应结构摘要，提示用「视频地址字段」补一条点号路径（如 `data.output.video_url`），配置后没取到会自动回退识别。
 
-相关变量：`VIDEOGEN_CHANNEL`、`VIDEOGEN_PROVIDER`、`VIDEOGEN_PROTOCOL`、`VIDEOGEN_BASE_URL`、`VIDEOGEN_MODEL`、`VIDEOGEN_API_KEY`、`VIDEOGEN_SUBMIT_PATH`、`VIDEOGEN_POLL_PATH`、`VIDEOGEN_RESULT_PATH`、`VIDEOGEN_PUBLIC_BASE_URL`、`VIDEOGEN_PUBLIC_ASSET_TOKEN`。网页设置优先于这些变量；日常使用建议只在设置页选择渠道并填 Key，渠道会自动带出其余参数。
+相关变量：`VIDEOGEN_CHANNEL`、`VIDEOGEN_PROVIDER`、`VIDEOGEN_PROTOCOL`、`VIDEOGEN_BASE_URL`、`VIDEOGEN_MODEL`、`VIDEOGEN_API_KEY`、`VIDEOGEN_SUBMIT_PATH`、`VIDEOGEN_POLL_PATH`、`VIDEOGEN_RESULT_PATH`、`VIDEOGEN_PUBLIC_BASE_URL`、`VIDEOGEN_PUBLIC_ASSET_TOKEN`。网页设置优先于这些变量；网页「AI 画面生成」固定使用 AIRONGCE，日常使用只需在设置页填 AIRONGCE API 令牌并选择模型。
 
 > 默认内置阿里百炼（DashScope）异步视频协议；通用 HTTP 契约适合自建网关和 One API Lumi 之外的聚合平台。使用 Runway、可灵、即梦等其它模型时，请通过网关把厂商 API 适配成通用格式。
 
