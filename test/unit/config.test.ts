@@ -5,6 +5,7 @@ import test from "node:test";
 import { loadConfig, resolveScriptProvider, summarizeConfig } from "../../src/config.js";
 import { AppError } from "../../src/errors.js";
 import { makeTempDir } from "../helpers.js";
+import { AIRONGCE_IMAGE_BASE_URL } from "../../src/imagegen/models.js";
 
 test("loadConfig 合并配置文件、环境变量和命令行覆盖", async () => {
   const dir = await makeTempDir();
@@ -182,7 +183,7 @@ test("loadConfig 给只填域名的角色参考图地址补上 https://", async 
   const config = loadConfig({
     cwd: dir,
     env: {},
-    overrides: { imageGen: { baseUrl: "dashscope.aliyuncs.com" } },
+    overrides: { imageGen: { provider: "bailian", baseUrl: "dashscope.aliyuncs.com" } },
   });
   assert.equal(config.imageGen.baseUrl, "https://dashscope.aliyuncs.com");
 });
@@ -356,4 +357,14 @@ test("loadConfig 把旧版词易 Token 的 Seedance 设置迁到 One API Lumi", 
   assert.equal(config.videoGen.pollPath, "/api/v3/contents/generations/tasks/{id}");
   assert.equal(config.videoGen.resultPath, "content.video_url");
   assert.equal(config.videoGen.apiKey, "sk-old");
+});
+
+
+test("loadConfig 默认角色图供应商是 AIRONGCE，地址与尺寸预置", async () => {
+  const dir = await makeTempDir();
+  const config = loadConfig({ cwd: dir, env: {} });
+  assert.equal(config.imageGen.provider, "airongce");
+  assert.equal(config.imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(config.imageGen.model, "qwen-image-2.0-pro");
+  assert.equal(config.imageGen.size, "1024x1536");
 });

@@ -411,11 +411,11 @@ export interface ServerSettings {
 }
 
 /** 角色/道具参考图的文生图供应商；独立于视频模型，可单独填 Key。 */
-export type ImageGenProviderName = "none" | "bailian";
+export type ImageGenProviderName = "none" | "bailian" | "airongce";
 
 export interface ImageGenSettings {
   provider: ImageGenProviderName;
-  /** 百炼接口地址；留空时使用 https://dashscope.aliyuncs.com，不沿用 videoGen.baseUrl。 */
+  /** 图像接口地址；airongce 固定 https://one.airongce.com，bailian 留空时用百炼地址。 */
   baseUrl: string;
   apiKey?: string;
   model: string;

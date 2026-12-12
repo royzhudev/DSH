@@ -18,7 +18,11 @@ import {
 } from "../config.js";
 import type { Logger } from "../logger.js";
 import type { AppConfig, VideoGenChannel } from "../types.js";
-import { IMAGE_GEN_MODEL_OPTIONS, type ImageGenModelOption } from "../imagegen/models.js";
+import {
+  AIRONGCE_IMAGE_BASE_URL,
+  IMAGE_GEN_MODEL_OPTIONS,
+  type ImageGenModelOption,
+} from "../imagegen/models.js";
 import { ensureDir } from "../util/fs.js";
 
 /** 每用户可编辑的个人设置：模型 API Key、音色、画面渠道与个人偏好。 */
@@ -236,6 +240,34 @@ function migrateScriptOverlay(overlay: Overlay): Overlay {
   };
 }
 
+/**
+ * 旧版本网页把角色图固定接阿里百炼 Qwen-Image。网页设置已收敛到 AIRONGCE：读取
+ * 个人设置时把百炼/未启用的旧配置迁到 AIRONGCE，旧百炼 Key 不能发给 AIRONGCE，
+ * 迁移时清除并让用户重填。已经选 AIRONGCE 的配置只修正地址，保留 Key 与模型。
+ */
+function migrateImageGenOverlay(overlay: Overlay): Overlay {
+  const imageGen = overlay.imageGen;
+  if (!imageGen) return overlay;
+  const provider =
+    typeof imageGen.provider === "string" ? imageGen.provider.trim().toLowerCase() : "";
+  const baseUrl =
+    typeof imageGen.baseUrl === "string" ? imageGen.baseUrl.trim().replace(/\/+$/, "") : "";
+  if (provider === "airongce" && baseUrl === AIRONGCE_IMAGE_BASE_URL) return overlay;
+  if (provider === "airongce") {
+    return { ...overlay, imageGen: { ...imageGen, baseUrl: AIRONGCE_IMAGE_BASE_URL } };
+  }
+  const migrated = { ...imageGen };
+  delete migrated.apiKey;
+  return {
+    ...overlay,
+    imageGen: {
+      ...migrated,
+      provider: "airongce",
+      baseUrl: AIRONGCE_IMAGE_BASE_URL,
+    },
+  };
+}
+
 function mergeOverlay(base: Overlay, patch: Record<string, unknown>, sections: readonly EditableSection[]): Overlay {
   const merged: Overlay = { ...base };
   for (const section of sections) {
@@ -384,20 +416,30 @@ export class SettingsStore {
   }
 
   async load(): Promise<void> {
-    let scriptMigration = false;
+    let overlayMigration = false;
     try {
       const raw = await fsp.readFile(this.options.settingsPath, "utf8");
       const parsed = JSON.parse(raw) as unknown;
       if (isRecord(parsed)) {
         const loaded = mergeOverlay({}, parsed, PERSONAL_SECTIONS);
-        this.overlay = migrateScriptOverlay(loaded);
-        scriptMigration = this.overlay !== loaded;
+        this.overlay = migrateImageGenOverlay(migrateScriptOverlay(loaded));
+        overlayMigration = this.overlay !== loaded;
         if (typeof parsed.updatedAt === "string") this.updatedAt = parsed.updatedAt;
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         this.options.logger.warn(`个人设置读取失败，将使用平台配置：${String(error)}`);
       }
+    }
+    // 迁移结果要先落盘再 recompute：recompute 会让 loadConfig 再读一遍个人设置文件，
+    // 若旧文件还在，已删除的旧渠道 Key 会被重新读回配置。
+    if (overlayMigration) {
+      await this.persist({
+        ...this.overlay,
+        ...(this.updatedAt ? { updatedAt: this.updatedAt } : {}),
+      }).catch((error: unknown) => {
+        this.options.logger.warn(`个人设置迁移保存失败：${String(error)}`);
+      });
     }
     // 个人设置文件不经过 loadConfig 读取，这里把覆盖应用到位。
     await this.recompute(this.overlay);
@@ -409,15 +451,6 @@ export class SettingsStore {
         videoGen: { ...(this.overlay.videoGen ?? {}), publicAssetToken: token },
       };
       await this.persist(this.overlay);
-    }
-    // 迁移后的脚本地址要落盘，否则每次启动都会重新迁移并覆盖用户之后选的模型。
-    if (scriptMigration) {
-      await this.persist({
-        ...this.overlay,
-        ...(this.updatedAt ? { updatedAt: this.updatedAt } : {}),
-      }).catch((error: unknown) => {
-        this.options.logger.warn(`脚本模型设置迁移保存失败：${String(error)}`);
-      });
     }
   }
 
@@ -435,6 +468,19 @@ export class SettingsStore {
     // 脚本供应商固定为 AIRONGCE：地址由服务端写入，旧页面提交的 OpenAI 地址一律忽略。
     if (isRecord(patch.script)) {
       merged.script = { ...(merged.script ?? {}), baseUrl: AIRONGCE_SCRIPT_BASE_URL };
+    }
+    // 角色图供应商固定为 AIRONGCE；旧页面提交的百炼地址与百炼 Key 不落库，避免凭据串平台。
+    if (isRecord(patch.imageGen)) {
+      const submittedProvider =
+        typeof patch.imageGen.provider === "string"
+          ? patch.imageGen.provider.trim().toLowerCase()
+          : "";
+      merged.imageGen = {
+        ...(merged.imageGen ?? {}),
+        provider: "airongce",
+        baseUrl: AIRONGCE_IMAGE_BASE_URL,
+      };
+      if (submittedProvider && submittedProvider !== "airongce") delete merged.imageGen.apiKey;
     }
     // 选中渠道后由服务端写入预置参数：客户端可以只传 channel 与 apiKey，
     // 地址、模型、路径、轮询间隔都不会再依赖手填。

@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../../src/server/server.js";
 import { AIRONGCE_SCRIPT_BASE_URL, AIRONGCE_SCRIPT_DEFAULT_MODEL } from "../../src/config.js";
+import { AIRONGCE_IMAGE_BASE_URL } from "../../src/imagegen/models.js";
 import { generateSilentAudio } from "../../src/media/ffmpeg.js";
 import { silentLogger } from "../../src/logger.js";
 import {
@@ -211,10 +212,14 @@ test(
     assert.match(scriptText, /videogen-public-base-url/);
     assert.match(scriptText, /data-test="douyin"/);
     assert.match(scriptText, /segment-edit-dialog/);
-    assert.match(scriptText, /imagegen-preset/);
+    assert.match(scriptText, /imagegen-model-fetch/);
     assert.match(scriptText, /imagegen-model/);
     assert.match(scriptText, /imagegen-model-hint/);
-    assert.match(scriptText, /imagegen-base-url/);
+    assert.match(scriptText, /\/api\/settings\/image\/models/);
+    // 角色图供应商固定为 AIRONGCE，不再提供供应商与接口地址输入框。
+    assert.doesNotMatch(scriptText, /id="imagegen-provider"/);
+    assert.doesNotMatch(scriptText, /id="imagegen-base-url"/);
+    assert.doesNotMatch(scriptText, /id="imagegen-preset"/);
     assert.match(scriptText, /script-model-fetch/);
     assert.match(scriptText, /\/api\/settings\/script\/models/);
     // 脚本供应商收敛为 AIRONGCE，设置页不再提供供应商下拉框。
@@ -252,7 +257,9 @@ test(
     assert.equal(seedanceChannel?.fields?.model, "doubao-seedance-2-5-260628");
     assert.equal(seedanceChannel?.fields?.protocol, "seedance");
     assert.equal(seedanceChannel?.models?.length, 4);
-    assert.equal(initial.settings.imageGen.baseUrl, "https://dashscope.aliyuncs.com");
+    assert.equal(initial.settings.imageGen.provider, "airongce");
+    assert.equal(initial.settings.imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+    assert.equal(initial.settings.imageGen.model, "qwen-image-2.0-pro");
     assert.ok(
       initial.settings.imageGenModels.some((item) => item.id === "qwen-image-3.0-pro"),
     );
@@ -272,7 +279,7 @@ test(
       script: { provider: "offline", model: "ui-model" },
       tts: { enabled: false, provider: "silent" },
       imageGen: {
-        provider: "bailian",
+        provider: "airongce",
         model: "qwen-image-3.0-pro",
         size: "1152*1536",
         apiKey: "sk-image-abcdef",
@@ -284,14 +291,21 @@ test(
       settings: {
         script: { model: string };
         tts: { provider: string; enabled: boolean };
-        imageGen: { provider: string; model: string; size: string; apiKeySet: boolean };
+        imageGen: {
+          provider: string;
+          baseUrl: string;
+          model: string;
+          size: string;
+          apiKeySet: boolean;
+        };
         lipsync: { enabled: boolean; provider: string };
       };
     };
     assert.equal(updated.settings.script.model, "ui-model");
     assert.equal(updated.settings.tts.provider, "silent");
     assert.equal(updated.settings.tts.enabled, false);
-    assert.equal(updated.settings.imageGen.provider, "bailian");
+    assert.equal(updated.settings.imageGen.provider, "airongce");
+    assert.equal(updated.settings.imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
     assert.equal(updated.settings.imageGen.model, "qwen-image-3.0-pro");
     assert.equal(updated.settings.imageGen.size, "1152*1536");
     assert.equal(updated.settings.imageGen.apiKeySet, true);

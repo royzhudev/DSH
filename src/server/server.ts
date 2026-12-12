@@ -39,6 +39,7 @@ import { reviewCreation } from "../creation/review.js";
 import { createScriptProvider } from "../script/index.js";
 import { normalizeDraftScript } from "../script/draft.js";
 import { fetchScriptModels } from "../script/models.js";
+import { AIRONGCE_IMAGE_BASE_URL, fetchImageModels } from "../imagegen/models.js";
 import { createTtsProvider } from "../tts/index.js";
 import { voicePitchFor, voiceRateFor, voiceStyleFor } from "../tts/voices.js";
 import { isStaleVoiceId, voiceCatalog } from "../tts/voice-catalog.js";
@@ -723,6 +724,7 @@ function apiIndex(config: AppConfig): Record<string, unknown> {
       logout: "POST /api/auth/logout",
       settings: "GET/PUT /api/settings（个人模型与 API Key）",
       scriptModels: "POST /api/settings/script/models {apiKey?}（在线获取 AIRONGCE 脚本模型）",
+      imageModels: "POST /api/settings/image/models {apiKey?}（在线获取 AIRONGCE 图像模型）",
       platformSettings: "GET/PUT /api/settings/platform（管理员：邮件、注册、抖音、公网地址）",
       mailTest: "POST /api/settings/mail/test {to}（管理员）",
       testSettings: "POST /api/settings/test {kind: script|tts|videogen|douyin}",
@@ -1284,6 +1286,24 @@ async function handleScriptModels(
   const apiKey = typedKey || (ctx.config.script.apiKey ?? "").trim();
   const result = await fetchScriptModels({
     baseUrl: ctx.config.script.baseUrl,
+    apiKey,
+    fetchImpl: ctx.fetchImpl,
+    signal: AbortSignal.timeout(20_000),
+  });
+  sendJson(res, 200, { ok: true, models: result.models, total: result.total });
+}
+
+/** 用已保存或刚填入的 AIRONGCE Key 在线读取图像模型列表；只读请求，不产生费用。 */
+async function handleImageModels(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  ctx: ServerContext,
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const typedKey = (optionalString(body.apiKey) ?? "").trim();
+  const apiKey = typedKey || (ctx.config.imageGen.apiKey ?? "").trim();
+  const result = await fetchImageModels({
+    baseUrl: AIRONGCE_IMAGE_BASE_URL,
     apiKey,
     fetchImpl: ctx.fetchImpl,
     signal: AbortSignal.timeout(20_000),
@@ -2094,6 +2114,11 @@ async function handleRequest(
 
   if (pathname === "/api/settings/script/models" && method === "POST") {
     await handleScriptModels(req, res, ctx);
+    return;
+  }
+
+  if (pathname === "/api/settings/image/models" && method === "POST") {
+    await handleImageModels(req, res, ctx);
     return;
   }
 

@@ -4,6 +4,7 @@ import { isImageGenEnabled } from "../config.js";
 import type { Logger } from "../logger.js";
 import type { AppConfig, CastAsset } from "../types.js";
 import { shortId } from "../util/fs.js";
+import { AirongceImageProvider } from "../imagegen/airongce.js";
 import { DashScopeImageProvider, type ImageGenResult } from "../imagegen/dashscope.js";
 
 /** 外观设定直接作为提示词主体，再补上角色/道具的取景要求。 */
@@ -40,15 +41,16 @@ export async function generateCastImage(
   deps: { fetchImpl?: typeof fetch } = {},
 ): Promise<CastImageGeneration> {
   if (!isImageGenEnabled(config.imageGen)) {
-    throw new AppError("还没有启用图像生成模型，请到「设置 → AI 角色图生成」选择阿里百炼并填写 API Key", {
-      code: "IMAGE_GEN_DISABLED",
-      status: 400,
-    });
+    throw new AppError(
+      "还没有启用图像生成模型，请到「设置 → AI 角色图生成」填写 AIRONGCE API Key 并选择模型",
+      { code: "IMAGE_GEN_DISABLED", status: 400 },
+    );
   }
   const prompt = buildCastImagePrompt(asset);
-  const provider = new DashScopeImageProvider(config.imageGen, logger, {
-    fetchImpl: deps.fetchImpl,
-  });
+  const provider =
+    config.imageGen.provider === "bailian"
+      ? new DashScopeImageProvider(config.imageGen, logger, { fetchImpl: deps.fetchImpl })
+      : new AirongceImageProvider(config.imageGen, logger, { fetchImpl: deps.fetchImpl });
   const tempFile = path.join(config.cacheDir, "cast-images", `${asset.id}-${shortId()}.png`);
   const result = await provider.generate(prompt, tempFile);
   return { result, prompt, tempFile: result.file };

@@ -10,6 +10,7 @@ import {
   AIRONGCE_VIDEO_SUBMIT_PATH,
   loadConfig,
 } from "../../src/config.js";
+import { AIRONGCE_IMAGE_BASE_URL } from "../../src/imagegen/models.js";
 import { AppError } from "../../src/errors.js";
 import { silentLogger } from "../../src/logger.js";
 import {
@@ -409,4 +410,89 @@ test("SettingsStore 保存脚本设置时固定 AIRONGCE 地址，保留在线�
   };
   assert.equal(persisted.script?.baseUrl, AIRONGCE_SCRIPT_BASE_URL);
   assert.equal(persisted.script?.model, "qwen3.7-plus");
+});
+
+test("SettingsStore 把旧百炼角色图迁到 AIRONGCE，保留模型/尺寸并清除旧 Key", async () => {
+  const dir = await makeTempDir();
+  const config = makeTestConfig(dir);
+  const userSettings = path.join(dir, "data", "users", "u1", "settings.json");
+  await fs.mkdir(path.dirname(userSettings), { recursive: true });
+  await fs.writeFile(
+    userSettings,
+    JSON.stringify({
+      imageGen: {
+        provider: "bailian",
+        baseUrl: "https://dashscope.aliyuncs.com",
+        apiKey: "sk-bailian-legacy",
+        model: "qwen-image-3.0-pro",
+        size: "1152*1536",
+        negativePrompt: "低画质",
+        promptExtend: true,
+        timeoutMs: 300000,
+      },
+    }),
+    { mode: 0o600 },
+  );
+  const store = new SettingsStore(config, {
+    settingsPath: userSettings,
+    cwd: dir,
+    env: {},
+    logger: silentLogger,
+  });
+
+  const view = await store.view();
+  const imageGen = view.imageGen as {
+    provider: string;
+    baseUrl: string;
+    apiKeySet: boolean;
+    model: string;
+    size: string;
+    negativePrompt: string;
+  };
+  assert.equal(imageGen.provider, "airongce");
+  assert.equal(imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(imageGen.model, "qwen-image-3.0-pro");
+  assert.equal(imageGen.size, "1152*1536");
+  assert.equal(imageGen.negativePrompt, "低画质");
+  assert.equal(imageGen.apiKeySet, false);
+
+  const persisted = JSON.parse(await fs.readFile(userSettings, "utf8")) as {
+    imageGen?: { provider?: string; baseUrl?: string; apiKey?: string };
+  };
+  assert.equal(persisted.imageGen?.provider, "airongce");
+  assert.equal(persisted.imageGen?.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(persisted.imageGen?.apiKey, undefined);
+});
+
+test("SettingsStore 保存角色图时固定 AIRONGCE 地址并保留新 Key", async () => {
+  const dir = await makeTempDir();
+  const { config, store } = await makeStore(dir);
+
+  const view = await store.update({
+    imageGen: {
+      provider: "airongce",
+      apiKey: "sk-airongce",
+      model: "seedream-3.0",
+      size: "1024x1024",
+    },
+  });
+  const imageGen = view.imageGen as {
+    provider: string;
+    baseUrl: string;
+    apiKeySet: boolean;
+    model: string;
+    size: string;
+  };
+  assert.equal(imageGen.provider, "airongce");
+  assert.equal(imageGen.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(imageGen.apiKeySet, true);
+  assert.equal(imageGen.model, "seedream-3.0");
+  assert.equal(imageGen.size, "1024x1024");
+
+  const persisted = JSON.parse(await fs.readFile(config.settingsFile, "utf8")) as {
+    imageGen?: { provider?: string; baseUrl?: string; apiKey?: string };
+  };
+  assert.equal(persisted.imageGen?.provider, "airongce");
+  assert.equal(persisted.imageGen?.baseUrl, AIRONGCE_IMAGE_BASE_URL);
+  assert.equal(persisted.imageGen?.apiKey, "sk-airongce");
 });

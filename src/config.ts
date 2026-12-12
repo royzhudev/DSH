@@ -2,7 +2,11 @@ import path from "node:path";
 import fs from "node:fs";
 import { AppError } from "./errors.js";
 import { TTS_PROVIDER_NAMES } from "./types.js";
-import { DASHSCOPE_IMAGE_BASE_URL, DEFAULT_IMAGE_GEN_MODEL } from "./imagegen/models.js";
+import {
+  AIRONGCE_IMAGE_BASE_URL,
+  DASHSCOPE_IMAGE_BASE_URL,
+  DEFAULT_IMAGE_GEN_MODEL,
+} from "./imagegen/models.js";
 import type {
   AppConfig,
   ScriptProviderName,
@@ -215,13 +219,13 @@ export const DEFAULT_CONFIG: AppConfig = {
     publicAssetToken: "",
   },
   imageGen: {
-    // 角色参考图默认接阿里百炼 Qwen-Image；只填 API Key 即可，地址固定默认到百炼，
-    // 不再沿用视频/聚合平台的地址（否则百炼 Key 会被发到聚合平台并返回 401）。
-    provider: "bailian",
-    baseUrl: DASHSCOPE_IMAGE_BASE_URL,
+    // 角色参考图默认接 AIRONGCE；只填 API Key，模型可在线获取，其余参数预置。
+    // 环境变量/CLI 仍可显式选择 bailian 走旧的百炼 Qwen-Image 接口。
+    provider: "airongce",
+    baseUrl: AIRONGCE_IMAGE_BASE_URL,
     apiKey: undefined,
     model: DEFAULT_IMAGE_GEN_MODEL,
-    size: "1152*1536",
+    size: "1024x1536",
     negativePrompt:
       "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲。",
     promptExtend: true,
@@ -297,9 +301,13 @@ export function isVideoEditSupported(videoGen: AppConfig["videoGen"]): boolean {
   return videoGen.channel === "bailian-wan3" || isDashscopeBaseUrl(videoGen.baseUrl);
 }
 
-/** 角色参考图生成是否可用：选择百炼并填写 API Key。 */
+/** 角色参考图生成是否可用：选择 AIRONGCE（或旧百炼）并填写 API Key 与模型。 */
 export function isImageGenEnabled(imageGen: AppConfig["imageGen"]): boolean {
-  return imageGen.provider === "bailian" && Boolean(imageGen.apiKey);
+  return (
+    (imageGen.provider === "bailian" || imageGen.provider === "airongce") &&
+    Boolean(imageGen.apiKey) &&
+    Boolean(imageGen.model.trim())
+  );
 }
 
 const VIDEO_GEN_PROTOCOLS = ["auto", "dashscope", "generic", "seedance", "airongce"] as const;
@@ -939,10 +947,18 @@ export function finalizeConfig(config: AppConfig, cwd: string): AppConfig {
     });
   }
   normalizeProviderTokens(config);
+  normalizeImageGen(config);
   normalizeVideoGenProtocol(config);
 
   validateConfig(config);
   return config;
+}
+
+/** AIRONGCE 图片渠道的地址固定；模型留空时回到默认模型，避免请求缺少 model。 */
+function normalizeImageGen(config: AppConfig): void {
+  if (config.imageGen.provider !== "airongce") return;
+  config.imageGen.baseUrl = AIRONGCE_IMAGE_BASE_URL;
+  if (!config.imageGen.model.trim()) config.imageGen.model = DEFAULT_IMAGE_GEN_MODEL;
 }
 
 /** 枚举值统一成小写：网页设置或手写配置里常出现 BAILIAN、Edge 这类写法。 */
