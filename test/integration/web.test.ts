@@ -236,6 +236,7 @@ test(
     const ttsIndex = settingsSource.indexOf('card-title">配音</div>');
     assert.ok(lipsyncIndex >= 0, "设置页应保留口型同步卡");
     assert.ok(ttsIndex > lipsyncIndex, "配音卡应位于口型同步卡下方");
+    assert.match(settingsSource, /您可以点击 <a[^>]*href="https:\/\/one\.airongce\.com"[^>]*>one\.airongce\.com<\/a>，注册后获取 API-KEY/);
 
     const apiIndex = (await (await request(`${app.url}/api`)).json()) as { name: string; endpoints: unknown };
     assert.equal(apiIndex.name, "video-agent");
