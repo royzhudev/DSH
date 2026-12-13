@@ -1570,22 +1570,6 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
       "https://cdn.example.com/zhu.png",
     ], "H3 实测支持多张参考图");
 
-    const tokease = new HttpVideoGenProvider(
-      { ...settings, model: "MiniMax-H3:tokease" },
-      silentLogger,
-    ) as unknown as {
-      submitBody: (
-        request: { prompt: string; durationSec: number },
-        image: undefined,
-        references: [],
-      ) => Record<string, unknown>;
-    };
-    const tokeaseBody = tokease.submitBody({ prompt: "词易文字镜头", durationSec: 5 }, undefined, []);
-    assert.equal(tokeaseBody.model, "MiniMax-H3");
-    assert.equal(tokeaseBody.seconds, "5");
-    assert.equal(tokeaseBody.size, "768P");
-    assert.equal("metadata" in tokeaseBody, false);
-
     assert.deepEqual(body.images, ["https://cdn.example.com/ref.png"]);
     assert.equal("first_frame_url" in body, false, "有参考图时不应再传首帧");
     assert.equal(polls, 3, "首次查询 503 后应继续查询并成功");

@@ -289,7 +289,12 @@ test(
     );
     assert.equal(airongceChannel?.fields?.model, "seedance2.0-mini");
     assert.equal(airongceChannel?.fields?.protocol, "airongce");
-    assert.equal(airongceChannel?.models?.length, 4);
+    assert.equal(airongceChannel?.models?.length, 3);
+    assert.equal(
+      airongceChannel?.models?.some((item) => item.id === "MiniMax-H3:tokease"),
+      false,
+      "已下线的词易兼容选项不应再暴露",
+    );
 
     const putResponse = await jsonRequest(request, `${app.url}/api/settings`, {
       script: { provider: "offline", model: "ui-model" },
