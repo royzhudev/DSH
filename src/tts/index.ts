@@ -1,5 +1,6 @@
 import type { AppConfig, TtsProvider, TtsRequest, TtsResult } from "../types.js";
 import type { Logger } from "../logger.js";
+import { AirongceTtsProvider } from "./airongce.js";
 import { EdgeTtsProvider } from "./edge.js";
 import { BailianTtsProvider } from "./bailian.js";
 import { ElevenLabsTtsProvider } from "./elevenlabs.js";
@@ -51,6 +52,13 @@ export function createTtsProvider(config: AppConfig, cacheDir: string, logger: L
         ? new FallbackTtsProvider(primary, silent, logger)
         : primary;
     }
+    case "airongce": {
+      const primary = new AirongceTtsProvider(config.tts, cacheDir, logger);
+      logger.info(`配音供应商：airongce（${config.tts.model} / ${config.tts.voice}）`);
+      return config.tts.fallback === "silent"
+        ? new FallbackTtsProvider(primary, silent, logger)
+        : primary;
+    }
     case "elevenlabs": {
       const primary = new ElevenLabsTtsProvider(config.tts, cacheDir, logger);
       logger.info(`配音供应商：elevenlabs（${config.tts.voice}）`);
@@ -69,6 +77,7 @@ export function createTtsProvider(config: AppConfig, cacheDir: string, logger: L
   }
 }
 
+export { AirongceTtsProvider } from "./airongce.js";
 export { EdgeTtsProvider } from "./edge.js";
 export { BailianTtsProvider } from "./bailian.js";
 export { ElevenLabsTtsProvider } from "./elevenlabs.js";

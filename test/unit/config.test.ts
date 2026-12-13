@@ -47,6 +47,32 @@ test("loadConfig 拒绝不存在的显式配置文件", async () => {
   );
 });
 
+test("AIRONGCE 配音固定接口地址和默认声音模型，只凭 Key 就能用", async () => {
+  const dir = await makeTempDir();
+  const config = loadConfig({
+    cwd: dir,
+    env: {
+      TTS_PROVIDER: "airongce",
+      TTS_API_KEY: "sk-airongce",
+      TTS_BASE_URL: "https://example.com/other",
+      TTS_MODEL: "tts-1",
+      TTS_VOICE: "zh-CN-XiaoxiaoNeural",
+    },
+  });
+  assert.equal(config.tts.provider, "airongce");
+  assert.equal(config.tts.baseUrl, "https://one.airongce.com/v1");
+  assert.equal(config.tts.model, "qwen-audio-3.1-tts-plus");
+  assert.equal(config.tts.voice, "longanlingxin_v3.1");
+});
+
+test("AIRONGCE 配音缺少 Key 时给出明确错误", async () => {
+  const dir = await makeTempDir();
+  assert.throws(
+    () => loadConfig({ cwd: dir, env: { TTS_PROVIDER: "airongce" } }),
+    (error: unknown) => error instanceof AppError && error.code === "CONFIG_MISSING_API_KEY",
+  );
+});
+
 test("loadConfig 拒绝未知供应商", async () => {
   const dir = await makeTempDir();
   assert.throws(

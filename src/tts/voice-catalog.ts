@@ -1,5 +1,6 @@
 import type { Logger } from "../logger.js";
 import type { TtsProviderName, TtsSettings } from "../types.js";
+import { AIRONGCE_TTS_VOICES, DEFAULT_AIRONGCE_TTS_MODEL } from "./airongce.js";
 
 export interface VoiceOption {
   /** 填进「对话配音音色」的 voice id。 */
@@ -122,6 +123,14 @@ function catalogFor(provider: TtsProviderName, model: string): VoiceCatalog {
         hint: "OpenAI 兼容接口的常用音色；自建服务支持别的音色时可直接输入。",
         allowCustom: true,
       };
+    case "airongce":
+      return {
+        provider,
+        model: trimmed || DEFAULT_AIRONGCE_TTS_MODEL,
+        voices: AIRONGCE_TTS_VOICES.map((item) => ({ value: item.value, label: item.label })),
+        hint: "AIRONGCE 声音大模型的角色音色；声音复刻或其他模型音色可直接输入 voice id。",
+        allowCustom: true,
+      };
     case "elevenlabs":
       return {
         provider,
@@ -209,6 +218,7 @@ export function isStaleVoiceId(provider: TtsProviderName, model: string, voice: 
     ...QWEN_TTS_VOICES,
     ...COSYVOICE_VOICES,
     ...MINIMAX_VOICES,
+    ...AIRONGCE_TTS_VOICES.map((item) => ({ value: item.value, label: item.label })),
   ]) {
     if (candidate.value === voice) return true;
   }

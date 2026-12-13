@@ -681,3 +681,69 @@ test("阿里百炼：接口地址填完整 multimodal 地址时不再重复拼�
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("AIRONGCE 配音：固定 /audio/speech，补 language_type，返回可用音频", async () => {
+  const dir = await makeTempDir();
+  const audio = path.join(dir, "sample.mp3");
+  await generateSilentAudio(audio, 0.6);
+  const audioBuffer = await fs.readFile(audio);
+  let path_ = "";
+  let key = "";
+  let body: Record<string, unknown> = {};
+  const server = http.createServer();
+  server.on("request", (req, res) => {
+    path_ = req.url ?? "";
+    key = String(req.headers.authorization ?? "");
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      body = JSON.parse(raw || "{}") as Record<string, unknown>;
+      res.writeHead(200, { "content-type": "audio/mpeg" });
+      res.end(audioBuffer);
+    });
+  });
+  const port = await new Promise<number>((resolve) =>
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve(typeof address === "object" && address ? address.port : 0);
+    }),
+  );
+  try {
+    const { AirongceTtsProvider } = await import("../../src/tts/airongce.js");
+    const config = makeTestConfig(dir, {
+      tts: {
+        provider: "airongce",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        apiKey: "sk-airongce",
+        model: "qwen-audio-3.1-tts-plus",
+        voice: "longanlingxin_v3.1",
+        rate: 1,
+        fallback: "error",
+      },
+    });
+    // makeTestConfig 会按正式配置把地址固定到 AIRONGCE；单元测试改用本地 mock 地址。
+    const provider = new AirongceTtsProvider(
+      { ...config.tts, baseUrl: `http://127.0.0.1:${port}/v1` },
+      config.cacheDir,
+      silentLogger,
+    );
+    const result = await provider.synthesize({
+      text: "这是 AIRONGCE 声音大模型的测试台词。",
+      cacheKey: "airongce-tts-test",
+    });
+    assert.equal(provider.name, "airongce");
+    assert.equal(path_, "/v1/audio/speech");
+    assert.equal(key, "Bearer sk-airongce");
+    assert.equal(body.model, "qwen-audio-3.1-tts-plus");
+    assert.equal(body.voice, "longanlingxin_v3.1");
+    assert.equal(body.input, "这是 AIRONGCE 声音大模型的测试台词。");
+    assert.equal(body.language_type, "Auto");
+    assert.equal(body.response_format, "mp3");
+    assert.equal(result.provider, "airongce");
+    assert.equal((await fs.stat(result.audioPath)).size > 0, true);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

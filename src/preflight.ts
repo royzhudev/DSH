@@ -98,6 +98,9 @@ export async function preflightVideoJob(input: PreflightInput): Promise<void> {
     if (config.tts.provider === "openai") {
       pushIf(issues, !config.tts.apiKey, "配音供应商为 OpenAI 兼容接口，但还没有填写 API Key");
     }
+    if (config.tts.provider === "airongce") {
+      pushIf(issues, !config.tts.apiKey, "配音供应商为 AIRONGCE 声音大模型，但还没有填写 API Key");
+    }
     if (config.tts.provider !== "silent") {
       pushIf(issues, !config.tts.voice.trim(), "配音音色不能为空");
     }

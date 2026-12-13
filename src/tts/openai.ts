@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { AppError } from "../errors.js";
 import type { Logger } from "../logger.js";
-import type { TtsProvider, TtsRequest, TtsResult, TtsSettings } from "../types.js";
+import type { TtsProvider, TtsProviderName, TtsRequest, TtsResult, TtsSettings } from "../types.js";
 import { ensureDir, pathExists } from "../util/fs.js";
 import { truncate } from "../util/text.js";
 import { probeMedia } from "../media/ffmpeg.js";
@@ -14,7 +14,7 @@ function sleep(ms: number): Promise<void> {
 
 /** OpenAI 兼容的 /audio/speech 接口，可替换为任意同协议供应商。 */
 export class OpenAiTtsProvider implements TtsProvider {
-  readonly name = "openai";
+  readonly name: TtsProviderName;
   readonly voice: string;
   private readonly settings: TtsSettings;
   private readonly cacheDir: string;
@@ -26,12 +26,19 @@ export class OpenAiTtsProvider implements TtsProvider {
     cacheDir: string,
     logger: Logger,
     fetchImpl: typeof fetch = fetch,
+    name: TtsProviderName = "openai",
   ) {
+    this.name = name;
     this.settings = settings;
     this.voice = settings.voice;
     this.cacheDir = cacheDir;
     this.logger = logger;
     this.fetchImpl = fetchImpl;
+  }
+
+  /** 供应商专属参数，默认不附加；AIRONGCE 用它补 language_type。 */
+  protected requestExtras(): Record<string, unknown> {
+    return {};
   }
 
   async synthesize(request: TtsRequest, signal?: AbortSignal): Promise<TtsResult> {
@@ -40,7 +47,7 @@ export class OpenAiTtsProvider implements TtsProvider {
       throw new AppError("未配置配音接口密钥 TTS_API_KEY", { code: "CONFIG_MISSING_API_KEY" });
     }
     await ensureDir(this.cacheDir);
-    const audioFile = path.join(this.cacheDir, `${request.cacheKey}-openai.mp3`);
+    const audioFile = path.join(this.cacheDir, `${request.cacheKey}-${this.name}.mp3`);
 
     if (this.settings.cache && (await pathExists(audioFile))) {
       const probe = await probeMedia(audioFile);
@@ -61,6 +68,7 @@ export class OpenAiTtsProvider implements TtsProvider {
       voice: this.voice,
       input: request.text,
       response_format: "mp3",
+      ...this.requestExtras(),
     };
     const rate = request.rate ?? this.settings.rate;
     if (Math.abs(rate - 1) > 0.01) baseBody.speed = rate;
@@ -85,9 +93,17 @@ export class OpenAiTtsProvider implements TtsProvider {
 
         if (!response.ok) {
           const text = await response.text().catch(() => "");
-          if (response.status === 400 && ("speed" in body || "instructions" in body)) {
-            this.logger.warn("配音接口不接受 speed/instructions 参数，去掉后重试");
-            const { speed: _speed, instructions: _instructions, ...rest } = body;
+          if (
+            response.status === 400 &&
+            ("speed" in body || "instructions" in body || "language_type" in body)
+          ) {
+            this.logger.warn("配音接口不接受 speed/instructions/language_type 参数，去掉后重试");
+            const {
+              speed: _speed,
+              instructions: _instructions,
+              language_type: _languageType,
+              ...rest
+            } = body;
             body = rest;
             continue;
           }
