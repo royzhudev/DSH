@@ -19,7 +19,7 @@ import type {
 } from "../types.js";
 import type { Logger } from "../logger.js";
 import { AppError, toErrorMessage } from "../errors.js";
-import { isAiVideoEnabled } from "../config.js";
+import { isAiVideoEnabled, isImageGenEnabled } from "../config.js";
 import { MaterialLibrary, materialType } from "../materials/library.js";
 import { materialTagPool } from "../materials/match.js";
 import { ensureDir, isInside, sanitizeFilename, sha256, shortId } from "../util/fs.js";
@@ -1399,6 +1399,43 @@ async function handleSettingsTest(
     });
     return;
   }
+  if (kind === "imagegen") {
+    const config = structuredClone(ctx.config);
+    if (!isImageGenEnabled(config.imageGen)) {
+      throw new AppError("还没有启用图像生成模型，请先填写 AIRONGCE API Key 并保存", {
+        code: "IMAGE_GEN_DISABLED",
+        status: 400,
+      });
+    }
+    // 设置页测试只验证连接和所选模型，不写入角色库；用 1K 小图减少等待和费用。
+    config.imageGen.size = "1K";
+    config.imageGen.timeoutMs = Math.min(config.imageGen.timeoutMs, 120_000);
+    const now = new Date().toISOString();
+    const testAsset: CastAsset = {
+      id: `settings-test-${shortId()}`,
+      kind: "character",
+      name: "连接测试",
+      description: "一位穿浅色衬衫的年轻女性，正面半身，干净纯色背景，写实电影质感，无文字，无水印",
+      createdAt: now,
+      updatedAt: now,
+    };
+    const generated = await generateCastImage(config, testAsset, ctx.logger, {
+      fetchImpl: ctx.fetchImpl,
+    });
+    try {
+      sendJson(res, 200, {
+        ok: true,
+        kind,
+        provider: generated.result.provider,
+        model: generated.result.model,
+        width: generated.result.width,
+        height: generated.result.height,
+      });
+    } finally {
+      await fsp.rm(generated.tempFile, { force: true }).catch(() => undefined);
+    }
+    return;
+  }
   if (kind === "videogen") {
     const config = structuredClone(ctx.config);
     if (config.videoGen.provider !== "http") {
@@ -1522,7 +1559,7 @@ async function handleSettingsTest(
     });
     return;
   }
-  throw new AppError("kind 只能是 script、tts、videogen 或 douyin", {
+  throw new AppError("kind 只能是 script、tts、imagegen、videogen 或 douyin", {
     code: "INVALID_OPTIONS",
     status: 400,
   });
