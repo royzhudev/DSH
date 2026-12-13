@@ -86,6 +86,7 @@ test(
         fallbackToOffline: false,
       },
       tts: {
+        enabled: true,
         provider: "openai",
         baseUrl: `http://127.0.0.1:${port}/v1`,
         apiKey: "test-key",

@@ -90,7 +90,7 @@ test(
   { timeout: 180_000 },
   async () => {
     const dir = await makeTempDir();
-    const config = makeTestConfig(dir, { tts: { provider: "silent" } });
+    const config = makeTestConfig(dir, { tts: { enabled: true, provider: "silent" } });
     try {
       const result = await runPipeline({
         topic: "外卖员被冤枉",
@@ -156,6 +156,7 @@ test(
     base = `http://127.0.0.1:${port}`;
     const config = makeTestConfig(dir, {
       tts: {
+        enabled: true,
         provider: "bailian",
         baseUrl: base,
         apiKey: "bailian-key",
@@ -203,7 +204,10 @@ test(
   { timeout: 240_000 },
   async () => {
     const dir = await makeTempDir();
-    const config = makeTestConfig(dir, { tts: { provider: "silent" } });
+    const config = makeTestConfig(dir, {
+      tts: { enabled: true, provider: "silent" },
+      lipsync: { enabled: true, provider: "dashscope", apiKey: "test-key" },
+    });
     const library = new CastLibrary(config.castDir, silentLogger);
     await library.add({
       kind: "character",
@@ -270,7 +274,10 @@ test(
   { timeout: 240_000 },
   async () => {
     const dir = await makeTempDir();
-    const config = makeTestConfig(dir, { tts: { provider: "silent" } });
+    const config = makeTestConfig(dir, {
+      tts: { enabled: true, provider: "silent" },
+      lipsync: { enabled: true, provider: "dashscope", apiKey: "test-key" },
+    });
     const library = new CastLibrary(config.castDir, silentLogger);
     await library.add({ kind: "character", name: "林小满", description: "25 岁女性" });
     const provider: LipsyncProvider = {
@@ -300,7 +307,10 @@ test(
   { timeout: 300_000 },
   async () => {
     const dir = await makeTempDir();
-    const config = makeTestConfig(dir, { tts: { provider: "silent" } });
+    const config = makeTestConfig(dir, {
+      tts: { enabled: true, provider: "silent" },
+      lipsync: { enabled: true, provider: "dashscope", apiKey: "test-key" },
+    });
     const library = new CastLibrary(config.castDir, silentLogger);
     await library.add({ kind: "character", name: "林小满", description: "25 岁女性" });
     const provider: LipsyncProvider = {
@@ -414,7 +424,7 @@ test(
   { timeout: 180_000 },
   async () => {
     const dir = await makeTempDir();
-    const config = makeTestConfig(dir, { tts: { provider: "edge" } });
+    const config = makeTestConfig(dir, { tts: { enabled: true, provider: "edge" } });
     let calls = 0;
     const ttsProvider = {
       name: "edge" as const,
