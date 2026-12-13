@@ -240,6 +240,10 @@ test(
     const ttsIndex = settingsSource.indexOf('card-title">配音</div>');
     assert.ok(lipsyncIndex >= 0, "设置页应保留口型同步卡");
     assert.ok(ttsIndex > lipsyncIndex, "配音卡应位于口型同步卡下方");
+    assert.match(settingsSource, /AIRONGCE 声音大模型/);
+    assert.match(settingsSource, /tts-airongce-model/);
+    assert.match(settingsSource, /tts-airongce-note/);
+    assert.match(settingsSource, /tts-airongce-model-field/);
     assert.match(settingsSource, /您可以点击 <a[^>]*href="https:\/\/one\.airongce\.com"[^>]*>one\.airongce\.com<\/a>，注册后获取 API-KEY/);
 
     const apiIndex = (await (await request(`${app.url}/api`)).json()) as { name: string; endpoints: unknown };
@@ -920,6 +924,17 @@ test(
     ).json()) as { catalog: { voices: Array<{ value: string }>; hint: string } };
     assert.ok(qwen3.catalog.voices.some((item) => item.value === "Cherry"));
     assert.doesNotMatch(qwen3.catalog.hint, /第三方/);
+
+    const airongce = (await (
+      await request(`${app.url}/api/tts/voices?provider=airongce&model=qwen-audio-3.1-tts-plus`)
+    ).json()) as {
+      catalog: { provider: string; model: string; voices: Array<{ value: string }>; hint: string; allowCustom: boolean };
+    };
+    assert.equal(airongce.catalog.provider, "airongce");
+    assert.equal(airongce.catalog.model, "qwen-audio-3.1-tts-plus");
+    assert.ok(airongce.catalog.voices.some((item) => item.value === "longanlingxin_v3.1"));
+    assert.match(airongce.catalog.hint, /AIRONGCE/);
+    assert.equal(airongce.catalog.allowCustom, true);
 
     // 旧角色还存着 Edge 音色：试听时按当前百炼音色替换，并告知实际使用的音色。
     const preview = await jsonRequest(request, `${app.url}/api/cast/voice-preview`, {

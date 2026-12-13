@@ -10,7 +10,7 @@
 - **用户与权限**：首次启动创建管理员；管理员在「设置 → 用户与权限」添加成员并勾选可见菜单。不同账号登录后只看到被授权的页面，服务端 API 同样按权限校验。
 - **主题 / 剧本 → 分镜**：默认 `auto` 模式。配置了脚本 API Key 时调用 OpenAI 兼容的 Chat Completions 接口；没有密钥时使用内置离线模板，保证开箱即可跑通。分镜带 `scene`（场景）、`shot`（镜头）与 `cast`（出场角色/道具），可直接粘贴剧本或故事大纲按剧本改编。
 - **本地素材库 + 上传**：支持 mp4/mov/webm/mkv 与 jpg/png/webp；自动探测时长、尺寸；按文件名和自定义标签匹配分镜关键词。没有命中时生成渐变背景，不会把无关素材硬塞进片子。
-- **可替换 TTS**：默认使用 Edge TTS（免费、无需密钥，中文音色 `zh-CN-XiaoxiaoNeural`）；也可切换 OpenAI 兼容 `/audio/speech` 或静音占位。Edge 返回句级时间戳，用于字幕对齐。
+- **可替换 TTS**：默认使用 Edge TTS（免费、无需密钥，中文音色 `zh-CN-XiaoxiaoNeural`）；也可切换 OpenAI 兼容 `/audio/speech`、AIRONGCE 声音大模型（只填 Key，内置 `qwen-audio` 模型与角色音色）、ElevenLabs、阿里百炼或静音占位。Edge 返回句级时间戳，用于字幕对齐。
 - **角色库与跨镜头一致性**：为人物/道具保存名称、外观设定和参考图；生成时把设定写进每个出场分镜的提示词，并把参考图作为图生视频输入，让同一人物、同一道具在后续镜头（甚至后续视频）保持同一形象。
 - **任务历史持久化**：生成完成、失败或中断的任务都会写入 `output/<任务 ID>/job.json`，服务重启或重新发布后自动恢复历史列表与详情；旧版本已有的 `result.json` 也会被自动识别。
 - **角色参考图 AI 生成（可选）**：设置里的「AI 角色图生成」固定使用 **AIRONGCE** 图片渠道，只需要填 AIRONGCE API Key，再点「获取模型」在线选择图片模型；接口地址、尺寸和请求参数都由平台自动配置。角色库卡片可以按外观设定一键生成参考图，也可以继续上传本地图片；参考图可单独清空，设定保留，清空后可重新生成。生成结果直接入库，之后仍可随时换图。
@@ -75,13 +75,14 @@ node dist/cli.js create --topic "城市夜景"
 默认是第三人称旁白；勾选创作页的「人物对话（多音色）」后，分镜按人物台词生成：
 
 - 脚本输出 `lines: [{speaker, text}]`，`narration` 用“角色：台词”拼接，字幕逐句显示说话人。
-- 角色库可以试听音色：音色下拉按设置里当前供应商/模型列出（Edge / OpenAI / ElevenLabs / 百炼 qwen-tts / CosyVoice / MiniMax），选好点「试听」，用该角色设定合成一句示例台词；试听不改设置、不落任务，失败会在按钮下方显示具体原因。角色设定里选的音色会真正用于成片：对话配音按说话人分别用各自的音色合成（Edge/OpenAI/百炼/ElevenLabs 都支持）。
+- 角色库可以试听音色：音色下拉按设置里当前供应商/模型列出（Edge / OpenAI / ElevenLabs / AIRONGCE 声音大模型 / 百炼 qwen-tts / CosyVoice / MiniMax），选好点「试听」，用该角色设定合成一句示例台词；试听不改设置、不落任务，失败会在按钮下方显示具体原因。角色设定里选的音色会真正用于成片：对话配音按说话人分别用各自的音色合成（Edge/OpenAI/百炼/ElevenLabs 都支持）。
 - 配音逐句合成：每个说话人一个音色（Edge voice）。角色库里可以给角色指定音色；没指定时按角色描述自动匹配——描述里写了性别/年龄（如「25 岁女性，齐肩短发」「45 岁男性，声音低沉」）就从对应听感的音色里挑，同一个角色每次生成结果稳定，并尽量避开旁白和其他角色的音色；描述里读不出特征时退回按名字稳定分配。
 - 语速跟着人物设定微调（年长角色慢一点、年轻角色快一点）；音高也随年龄微调（年长压低、年轻略提高），喊叫/耳语台词自动加减音量；多句拼接时逐句做响度归一（EBU R128），避免男声/女声混在一起时一句大一句小。
 - 配音总开关：设置页「配音」里默认启用，走 TTS 阶段按角色合成，再与画面对齐；关闭后完全不调用配音模型，改为在画面提示词里要求 AI 视频模型直接生成角色台词同期声；AIRONGCE Seedance 同时提交 `metadata.generate_audio=true`，H3 本身自带音轨。此时成片保留模型返回的音轨（源视频没有音轨就补静音），分镜时长以模型成片为准，口型同步自动跳过。需要画面模型本身支持音频。
 - 每句配音的时间轴是真实时长，多句按顺序拼接成该分镜的音轨，再接画面。
 - 非 Edge 供应商不支持切换音色时，仍逐句合成，字幕保留说话人；静音占位仅用于演示/测试。
 - Edge 是免费基础音色；要更接近短剧演员的自然表演，可在设置里换成 OpenAI 兼容 TTS（如 `gpt-4o-mini-tts`），系统会为每个角色分配不同音色，并按角色设定传 `instructions` 表演提示（口语化、停顿起伏、不要朗读腔）。
+- AIRONGCE 声音大模型：设置 → 配音的供应商选「AIRONGCE 声音大模型」，只需填 AIRONGCE API Key；接口固定为 `POST https://one.airongce.com/v1/audio/speech`，模型默认 `qwen-audio-3.1-tts-plus`（也可选 3.1 Flash / 3.0 Plus），音色从龙安灵心、许南川、龙安欢、龙安风悦中选择，其他模型/复刻音色可直接输入 voice id。请求会带上 `language_type: Auto`、`response_format: mp3`，沿用逐句语速和停顿处理。
 - 百炼 `MiniMax/speech-2.8-hd` 设置：供应商选「阿里百炼」，接口地址填 `https://dashscope.aliyuncs.com`（专属工作空间填自己的地址），模型填 `MiniMax/speech-2.8-hd`，API Key 填百炼密钥，音色填 MiniMax 音色 id（如 `male-qn-qingse`、`female-shaonv`）。服务端会向 `/api/v1/services/aigc/multimodal-generation/generation` 发送 `model + input.text + input.voice_setting.voice_id`，并解析 `output.data.audio` 返回的十六进制音频。
 - 百炼原生方案：配音供应商选「阿里百炼」，模型填 `qwen-tts` 或 `qwen3-tts-flash`（多模态 HTTP）、`cosyvoice-v3`（WebSocket 流式）或百炼上的第三方模型如 `MiniMax/speech-2.8-hd`（原生 multimodal-generation 接口，入参为 `input.text` + `input.voice_setting.voice_id`，返回 `output.data.audio` 十六进制音频，也兼容 `output.audio` / `output.audio_url` 与 SSE 分段音频）；接口地址填 `https://dashscope.aliyuncs.com`、专属工作空间地址或完整接口地址均可。音色填百炼/模型对应的音色 id。声音复刻得到的 voice id 可直接填到角色库的音色里（复刻本身在百炼控制台完成）。
 - 更自然的方案：配音供应商选 `ElevenLabs`（`eleven_multilingual_v2`），角色库的 voice 填 ElevenLabs `voice_id`，接口地址填 `https://api.elevenlabs.io`、密钥填 `TTS_API_KEY`；合成时按短剧对白给 `stability/style` 表演参数。
@@ -201,9 +202,10 @@ cp video-agent.config.example.json video-agent.config.json
 | --- | --- |
 | `edge`（默认） | 微软 Edge 朗读接口，免费、无需密钥，返回句级时间戳 |
 | `openai` | 调用 OpenAI 兼容的 `POST {baseUrl}/audio/speech` |
+| `airongce` | 固定调用 AIRONGCE 声音大模型的 `POST https://one.airongce.com/v1/audio/speech`，只需 Key，模型/音色有内置列表 |
 | `silent` | 生成静音占位音轨，仅用于演示/测试 |
 
-相关变量：`TTS_VOICE`、`TTS_RATE`、`TTS_API_KEY`、`TTS_BASE_URL`、`TTS_MODEL`、`TTS_FALLBACK`。`TTS_FALLBACK=silent`（默认）时，配音失败会继续出片并告警；设为 `error` 则中断任务。
+相关变量：`TTS_VOICE`、`TTS_RATE`、`TTS_API_KEY`、`TTS_BASE_URL`、`TTS_MODEL`、`TTS_FALLBACK`。`TTS_FALLBACK=silent`（默认）时，配音失败会继续出片并告警；设为 `error` 则中断任务。`tts.provider=airongce` 时地址固定，`TTS_BASE_URL` 不生效；模型和音色留空会使用内置默认值。
 
 > Edge TTS 使用的是微软 Edge 的朗读接口，不是带 SLA 的正式 Azure 服务；生产环境建议切换为已购买的 TTS 供应商。
 

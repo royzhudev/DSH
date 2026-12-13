@@ -200,6 +200,12 @@ export function buildJobConfig(config: AppConfig, options: JobOptions): AppConfi
       status: 400,
     });
   }
+  if (next.tts.provider === "airongce" && !next.tts.apiKey) {
+    throw new AppError("配音供应商为 AIRONGCE 但未配置 API Key", {
+      code: "CONFIG_MISSING_API_KEY",
+      status: 400,
+    });
+  }
   return next;
 }
 

@@ -1,6 +1,19 @@
 import { api, replaceCastImage, uploadCast, uploadMaterial } from "./api.js";
 import { icon, hydrateIcons } from "./icons.js";
 
+const AIRONGCE_TTS_MODELS = [
+  ["qwen-audio-3.1-tts-plus", "Qwen Audio 3.1 TTS Plus · 高质量（推荐）"],
+  ["qwen-audio-3.1-tts-flash", "Qwen Audio 3.1 TTS Flash · 低延迟"],
+  ["qwen-audio-3.0-tts-plus", "Qwen Audio 3.0 TTS Plus"],
+];
+const AIRONGCE_TTS_VOICES = [
+  ["longanlingxin_v3.1", "龙安灵心 · v3.1 女声"],
+  ["xunanchuan_v3.1", "许南川 · v3.1 男声"],
+  ["longanhuan_v3.1", "龙安欢 · v3.1 女声"],
+  ["longanfengyue_v3.1", "龙安风悦 · v3.1 女声"],
+];
+const AIRONGCE_TTS_BASE_URL = "https://one.airongce.com/v1";
+
 const EDGE_VOICES = [
   ["zh-CN-XiaoxiaoNeural", "晓晓 · 女声（默认）"],
   ["zh-CN-YunxiNeural", "云希 · 男声"],
@@ -738,7 +751,9 @@ function updateModelPill() {
       ? "Edge 配音"
       : settings.tts.provider === "openai"
         ? "OpenAI 配音"
-        : "静音";
+        : settings.tts.provider === "airongce"
+          ? "AIRONGCE 配音"
+          : "静音";
   pill.textContent = `${scriptLabel} · ${ttsLabel}`;
   pill.title = `脚本：${settings.script.provider}；配音：${settings.tts.provider}`;
 }
@@ -2081,6 +2096,7 @@ const TTS_PROVIDER_LABELS = {
   openai: "OpenAI 兼容",
   elevenlabs: "ElevenLabs",
   bailian: "阿里百炼",
+  airongce: "AIRONGCE 声音大模型",
   silent: "静音",
 };
 
@@ -3648,16 +3664,19 @@ async function renderSettings() {
 
       <section class="card settings-card">
         <div class="card-head">
-          <div><div class="card-title">配音</div><div class="card-sub">Edge TTS 免费无需密钥；也支持 OpenAI 兼容、ElevenLabs 与阿里百炼（qwen-tts / qwen3-tts-flash / CosyVoice / MiniMax，含声音复刻音色）</div></div>
-          <span class="pill ${s.tts.enabled ? "pill-soft" : "pill-brand"}">${s.tts.enabled ? esc(s.tts.provider) : "已关闭，画面模型出声"}</span>
+          <div><div class="card-title">配音</div><div class="card-sub">Edge TTS 免费无需密钥；也支持 OpenAI 兼容、ElevenLabs、AIRONGCE 声音大模型与阿里百炼（qwen-tts / qwen3-tts-flash / CosyVoice / MiniMax，含声音复刻音色）</div></div>
+          <span class="pill ${s.tts.enabled ? "pill-soft" : "pill-brand"}">${s.tts.enabled ? esc(s.tts.provider === "airongce" ? "AIRONGCE 声音大模型" : s.tts.provider) : "已关闭，画面模型出声"}</span>
         </div>
         <div class="card-body">
           ${switchField("tts-enabled", "启用配音模块", s.tts.enabled, "启用后按下面的供应商合成配音；关闭后不调用配音模型，改由 AI 画面模型根据分镜台词直接生成同期声（画面模型需支持音频，否则成片没有台词声）")}
+          <div class="settings-note" id="tts-airongce-note" ${s.tts.provider === "airongce" ? "" : "hidden"}>
+            ${icon("info", 16)}<span><strong>AIRONGCE 声音大模型已内置</strong>：接口固定为 <code>https://one.airongce.com/v1/audio/speech</code>，只需填 API Key，再选模型和音色；模型、音色可直接用默认值。</span>
+          </div>
           <div class="field-grid-3">
             <div class="field">
               <label for="tts-provider">供应商</label>
               <select class="select" id="tts-provider">
-                ${options([["edge", "Edge TTS（免费）"], ["openai", "OpenAI 兼容 /audio/speech"], ["elevenlabs", "ElevenLabs（自然表演）"], ["bailian", "阿里百炼（qwen-tts / CosyVoice / MiniMax）"], ["silent", "静音占位"]], s.tts.provider)}
+                ${options([["edge", "Edge TTS（免费）"], ["openai", "OpenAI 兼容 /audio/speech"], ["elevenlabs", "ElevenLabs（自然表演）"], ["airongce", "AIRONGCE 声音大模型"], ["bailian", "阿里百炼（qwen-tts / CosyVoice / MiniMax）"], ["silent", "静音占位"]], s.tts.provider)}
               </select>
             </div>
             <div class="field">
@@ -3671,14 +3690,21 @@ async function renderSettings() {
             ${numberField("tts-rate", "语速", s.tts.rate, { min: 0.5, max: 2, step: 0.1 })}
           </div>
           <div class="field-grid-3">
-            <div class="field">
+            <div class="field" id="tts-base-url-field" ${s.tts.provider === "airongce" ? "hidden" : ""}>
               <label for="tts-base-url">接口地址</label>
               <input class="input" id="tts-base-url" value="${attr(s.tts.baseUrl)}" placeholder="https://api.openai.com/v1" />
               <span class="hint">阿里百炼填 https://dashscope.aliyuncs.com、专属工作空间地址或完整接口地址（.../multimodal-generation/generation）均可</span>
             </div>
-            <div class="field">
+            <div class="field" id="tts-model-field" ${s.tts.provider === "airongce" ? "hidden" : ""}>
               <label for="tts-model">模型</label>
               <input class="input" id="tts-model" value="${attr(s.tts.model)}" placeholder="tts-1 / qwen-tts / qwen3-tts-flash / MiniMax/speech-2.8-hd" />
+            </div>
+            <div class="field" id="tts-airongce-model-field" ${s.tts.provider === "airongce" ? "" : "hidden"}>
+              <label for="tts-airongce-model">AIRONGCE 模型</label>
+              <select class="select" id="tts-airongce-model">
+                ${options(AIRONGCE_TTS_MODELS, s.tts.model)}
+              </select>
+              <span class="hint">默认 Plus，音质优先；Flash 延迟低。中文/英文按文本自动识别。</span>
             </div>
             <div class="field">
               <label for="tts-fallback">失败处理</label>
@@ -3687,7 +3713,7 @@ async function renderSettings() {
               </select>
             </div>
           </div>
-          ${secretField("tts-api-key", "TTS API Key", { set: s.tts.apiKeySet, hint: s.tts.apiKeyHint })}
+          ${secretField("tts-api-key", "TTS API Key", { set: s.tts.apiKeySet, hint: s.tts.apiKeyHint }, s.tts.provider === "airongce" ? "只填 AIRONGCE API 令牌；地址和接口由平台固定" : "")}
           ${switchField("tts-cache", "缓存配音结果", s.tts.cache)}
           <div class="test-row">
             <button class="btn btn-ghost btn-sm" type="button" data-test="tts">测试配音</button>
@@ -3728,8 +3754,71 @@ async function renderSettings() {
     const hint = document.getElementById("tts-voice-hint");
     if (hint) hint.textContent = next.hint;
   };
-  document.getElementById("tts-provider")?.addEventListener("change", () => void refreshVoiceOptions());
+  // AIRONGCE 声音大模型：地址固定、模型用下拉；用户只填 Key。切回其他供应商时恢复手填。
+  const syncTtsProvider = ({ reset = false } = {}) => {
+    const provider = document.getElementById("tts-provider")?.value ?? s.tts.provider;
+    const isAir = provider === "airongce";
+    const baseField = document.getElementById("tts-base-url-field");
+    const modelField = document.getElementById("tts-model-field");
+    const airField = document.getElementById("tts-airongce-model-field");
+    const note = document.getElementById("tts-airongce-note");
+    if (baseField) baseField.hidden = isAir;
+    if (modelField) modelField.hidden = isAir;
+    if (airField) airField.hidden = !isAir;
+    if (note) note.hidden = !isAir;
+    const baseInput = document.getElementById("tts-base-url");
+    const modelInput = document.getElementById("tts-model");
+    if (!isAir) {
+      // 离开 AIRONGCE 时恢复原地址/模型，避免把其他供应商的 Key 发到 AIRONGCE。
+      if (baseInput && baseInput.dataset.previousBase !== undefined) {
+        baseInput.value = baseInput.dataset.previousBase;
+        delete baseInput.dataset.previousBase;
+      }
+      if (modelInput && modelInput.dataset.previousModel !== undefined) {
+        modelInput.value = modelInput.dataset.previousModel || "tts-1";
+        delete modelInput.dataset.previousModel;
+      }
+      const voice = document.getElementById("tts-voice");
+      if (voice && AIRONGCE_TTS_VOICES.some(([value]) => value === voice.value)) voice.value = "";
+      return;
+    }
+    if (baseInput) {
+      if (!baseInput.dataset.previousBase) {
+        const current = baseInput.value.trim();
+        baseInput.dataset.previousBase = current === AIRONGCE_TTS_BASE_URL ? "" : current;
+      }
+      baseInput.value = AIRONGCE_TTS_BASE_URL;
+    }
+    if (modelInput && !modelInput.dataset.previousModel) {
+      const current = modelInput.value.trim();
+      modelInput.dataset.previousModel = current === AIRONGCE_TTS_MODELS[0][0] ? "" : current;
+    }
+    const select = document.getElementById("tts-airongce-model");
+    if (!modelInput || !select) return;
+    const preferred = reset ? AIRONGCE_TTS_MODELS[0][0] : modelInput.value.trim() || AIRONGCE_TTS_MODELS[0][0];
+    if (![...select.options].some((option) => option.value === preferred)) {
+      const option = document.createElement("option");
+      option.value = preferred;
+      option.textContent = `${preferred}（当前）`;
+      select.append(option);
+    }
+    select.value = preferred;
+    modelInput.value = preferred;
+    const voice = document.getElementById("tts-voice");
+    if (reset && voice) voice.value = AIRONGCE_TTS_VOICES[0][0];
+  };
+  document.getElementById("tts-provider")?.addEventListener("change", () => {
+    syncTtsProvider({ reset: true });
+    void refreshVoiceOptions();
+  });
   document.getElementById("tts-model")?.addEventListener("change", () => void refreshVoiceOptions());
+  document.getElementById("tts-airongce-model")?.addEventListener("change", () => {
+    const modelInput = document.getElementById("tts-model");
+    const select = document.getElementById("tts-airongce-model");
+    if (modelInput && select) modelInput.value = select.value;
+    void refreshVoiceOptions();
+  });
+  syncTtsProvider();
   document.getElementById("save-settings").addEventListener("click", () => {
     void saveSettings();
   });

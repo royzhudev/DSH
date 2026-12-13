@@ -15,7 +15,7 @@
 | 没填，也看不出特征 | 按名字哈希稳定分配，保证同一角色全片同一个声音 |
 
 自动分配按整条脚本的说话人一次性完成（`allSpeakers`），同一角色跨分镜不会换声。
-配音供应商决定音色池：Edge（免费）、OpenAI 兼容（`nova/onyx/...`）、ElevenLabs（voice_id）。
+配音供应商决定音色池：Edge（免费）、OpenAI 兼容（`nova/onyx/...`）、ElevenLabs（voice_id）、AIRONGCE 声音大模型（龙安灵心 / 许南川 等内置角色音色）。
 
 ## 2. 合成：先按“说话轮次”，轮次内再按标点分句
 
@@ -37,7 +37,7 @@ TTS 拿到完整上下文；轮次内部再按标点分句（`synthesizeSpeechPi
 
 - 角色层面：性别、年龄 → 语速/音高微调（年长慢、年轻快、音高相应变化）；
 - 台词层面：争执、疑问、哭腔、耳语、笑意 → 生成表演提示；
-- OpenAI `gpt-4o-mini-tts` 走 `instructions`，ElevenLabs 用 `stability/style` 参数。
+- OpenAI `gpt-4o-mini-tts` 走 `instructions`，ElevenLabs 用 `stability/style` 参数；AIRONGCE 走 OpenAI 兼容的 `/audio/speech`，额外带 `language_type: Auto`。
 
 ## 5. 混音与对齐
 
@@ -52,10 +52,11 @@ TTS 拿到完整上下文；轮次内部再按标点分句（`synthesizeSpeechPi
 | Edge TTS | 基础，稳定，但不支持情绪风格 | 免费 |
 | OpenAI 兼容 `gpt-4o-mini-tts` | 支持 instructions，可按角色/台词语气表演 | 按量计费 |
 | ElevenLabs `eleven_multilingual_v2` | 最接近真人演员，支持 style 起伏 | 按量计费 |
+| AIRONGCE `qwen-audio-3.1-tts-plus` | 国内直连，内置龙安灵心/许南川等短剧角色音色，只填 Key 即用 | 按量计费 |
 | 阿里百炼 `qwen-tts` / `qwen3-tts-flash` / `cosyvoice-v3` | 国内直连、延迟低；音色复刻后的 voice id 直接可用 | 按量计费 |
 | 百炼第三方模型（如 `MiniMax/speech-2.8-hd`） | 走百炼原生 multimodal-generation 接口（`input.text` + `input.voice_setting.voice_id`，兼容 `output.data.audio` 十六进制/`output.audio`/SSE 返回），用百炼 Key 即可 | 按量计费 |
 
-要接近其他 AI 短剧的效果，建议 ElevenLabs 或支持 instructions 的模型；Edge 只能作为免费兜底。
+要接近其他 AI 短剧的效果，建议 ElevenLabs、AIRONGCE 声音大模型或支持 instructions 的模型；Edge 只能作为免费兜底。
 
 ## 已知限制
 

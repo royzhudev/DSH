@@ -3,6 +3,11 @@ import fs from "node:fs";
 import { AppError } from "./errors.js";
 import { TTS_PROVIDER_NAMES } from "./types.js";
 import {
+  AIRONGCE_TTS_BASE_URL,
+  AIRONGCE_TTS_VOICES,
+  DEFAULT_AIRONGCE_TTS_MODEL,
+} from "./tts/airongce.js";
+import {
   AIRONGCE_IMAGE_BASE_URL,
   AIRONGCE_IMAGE_DEFAULT_SIZE,
   DEFAULT_AIRONGCE_IMAGE_MODEL,
@@ -771,6 +776,12 @@ function validateConfig(config: AppConfig): void {
       { code: "CONFIG_MISSING_API_KEY" },
     );
   }
+  if (config.tts.enabled && config.tts.provider === "airongce" && !config.tts.apiKey) {
+    throw new AppError(
+      "配音供应商为 AIRONGCE 但未配置 TTS_API_KEY。请在设置 → 配音填写 AIRONGCE API Key，或改用 edge / silent。",
+      { code: "CONFIG_MISSING_API_KEY" },
+    );
+  }
   if (!VIDEO_GEN_PROTOCOLS.includes(config.videoGen.protocol)) {
     throw new AppError("AI 画面生成的协议只能是 auto、dashscope、generic、seedance 或 airongce", {
       code: "CONFIG_INVALID",
@@ -910,6 +921,18 @@ export function finalizeConfig(config: AppConfig, cwd: string): AppConfig {
   config.cacheDir = path.resolve(cwd, config.cacheDir);
   config.script.baseUrl = config.script.baseUrl.trim().replace(/\/+$/, "");
   config.tts.baseUrl = config.tts.baseUrl.trim().replace(/\/+$/, "");
+  if (config.tts.provider === "airongce") {
+    // AIRONGCE 配音地址固定；旧配置或手工填写的地址不参与调用，避免把 Key 发到别处。
+    config.tts.baseUrl = AIRONGCE_TTS_BASE_URL;
+    const model = config.tts.model.trim();
+    // 从 Edge/OpenAI 切过来时旧模型名（tts-1 等）不适用于 AIRONGCE，直接换成默认声音模型。
+    if (!model || model === "tts-1" || model === "tts-1-hd" || model === "gpt-4o-mini-tts") {
+      config.tts.model = DEFAULT_AIRONGCE_TTS_MODEL;
+    }
+    if (!config.tts.voice.trim() || /Neural$/i.test(config.tts.voice)) {
+      config.tts.voice = AIRONGCE_TTS_VOICES[0]!.value;
+    }
+  }
   config.videoGen.baseUrl = config.videoGen.baseUrl.trim().replace(/\/+$/, "");
   if (config.videoGen.baseUrl && !/^[a-z][a-z0-9+.-]*:\/\//i.test(config.videoGen.baseUrl)) {
     // 直接填域名（dashscope.aliyuncs.com）也能用，省得因为少了 https:// 而报连接失败。
