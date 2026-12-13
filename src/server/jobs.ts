@@ -194,13 +194,13 @@ export function buildJobConfig(config: AppConfig, options: JobOptions): AppConfi
   if (options.subtitlesEnabled !== undefined) next.subtitles.enabled = options.subtitlesEnabled;
   if (options.allowUnmatched !== undefined) next.materials.allowUnmatched = options.allowUnmatched;
   if (options.videoGenEnabled === false) next.videoGen.provider = "none";
-  if (next.tts.provider === "openai" && !next.tts.apiKey) {
+  if (next.tts.enabled && next.tts.provider === "openai" && !next.tts.apiKey) {
     throw new AppError("配音供应商为 openai 但未配置 API Key", {
       code: "CONFIG_MISSING_API_KEY",
       status: 400,
     });
   }
-  if (next.tts.provider === "airongce" && !next.tts.apiKey) {
+  if (next.tts.enabled && next.tts.provider === "airongce" && !next.tts.apiKey) {
     throw new AppError("配音供应商为 AIRONGCE 但未配置 API Key", {
       code: "CONFIG_MISSING_API_KEY",
       status: 400,

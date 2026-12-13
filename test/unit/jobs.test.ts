@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { validateOptions } from "../../src/server/jobs.js";
+import { buildJobConfig, validateOptions } from "../../src/server/jobs.js";
 import { makeTempDir, makeTestConfig } from "../helpers.js";
 
 test("任务选项：百炼与 ElevenLabs 配音供应商都能通过校验", async () => {
@@ -18,6 +18,19 @@ test("任务选项：百炼与 ElevenLabs 配音供应商都能通过校验", as
   );
   assert.doesNotThrow(() => validateOptions({ voice: "x".repeat(120) }, config));
   assert.throws(() => validateOptions({ voice: "x".repeat(121) }, config), /音色名称/);
+});
+
+test("任务选项：配音模块关闭时，openai/airongce 缺 Key 不再拒绝", async () => {
+  const dir = await makeTempDir();
+  const disabled = makeTestConfig(dir, { tts: { enabled: false, provider: "openai" } });
+  assert.doesNotThrow(() => buildJobConfig(disabled, { ttsProvider: "openai" }));
+  const enabled = makeTestConfig(dir, { tts: { enabled: true, provider: "silent" } });
+  enabled.tts.provider = "airongce";
+  enabled.tts.apiKey = "";
+  assert.throws(
+    () => buildJobConfig(enabled, { ttsProvider: "airongce" }),
+    /AIRONGCE 但未配置 API Key/,
+  );
 });
 
 test("任务选项：一镜到底允许 1 个分镜，0 个仍拒绝", async () => {

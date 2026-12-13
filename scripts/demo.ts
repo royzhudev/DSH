@@ -7,7 +7,8 @@ const config = loadConfig({
   cwd: process.cwd(),
   overrides: {
     script: { provider: "offline" },
-    tts: { provider: "edge" },
+    // 生产默认关闭配音；演示成片要有 Edge TTS 音轨，所以显式打开。
+    tts: { enabled: true, provider: "edge" },
     video: { width: 720, height: 1280 },
     outputDir: "./output",
   },
