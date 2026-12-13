@@ -237,9 +237,11 @@ test(
     const settingsSource = scriptText.slice(settingsStart, collectStart);
     assert.doesNotMatch(settingsSource, /accountCardHtml\(\)/, "设置页不应再渲染账号与密码卡");
     const lipsyncIndex = settingsSource.indexOf("口型同步（对白）");
-    const ttsIndex = settingsSource.indexOf('card-title">配音</div>');
+    const ttsIndex = settingsSource.search(/card-title">配音/);
     assert.ok(lipsyncIndex >= 0, "设置页应保留口型同步卡");
     assert.ok(ttsIndex > lipsyncIndex, "配音卡应位于口型同步卡下方");
+    assert.match(settingsSource, /配音 <span class="optional">可不启用<\/span>/);
+    assert.match(settingsSource, /口型同步（对白） <span class="optional">可不启用<\/span>/);
     assert.match(settingsSource, /AIRONGCE 声音大模型/);
     assert.match(settingsSource, /tts-airongce-model/);
     assert.match(settingsSource, /tts-airongce-note/);

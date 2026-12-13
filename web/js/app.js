@@ -3631,7 +3631,7 @@ async function renderSettings() {
 
       <section class="card settings-card">
         <div class="card-head">
-          <div><div class="card-title">口型同步（对白）</div><div class="card-sub">分镜渲染后把人物口型对齐到台词音轨</div></div>
+          <div><div class="card-title">口型同步（对白） <span class="optional">可不启用</span></div><div class="card-sub">可选模块：分镜渲染后把人物口型对齐到台词音轨，不启用时完全跳过</div></div>
           <span class="pill ${s.lipsync.enabled && s.lipsync.provider === "dashscope" ? "pill-brand" : "pill-soft"}">${s.lipsync.enabled && s.lipsync.provider === "dashscope" ? "已启用" : "未启用"}</span>
         </div>
         <div class="card-body">
@@ -3664,7 +3664,7 @@ async function renderSettings() {
 
       <section class="card settings-card">
         <div class="card-head">
-          <div><div class="card-title">配音</div><div class="card-sub">Edge TTS 免费无需密钥；也支持 OpenAI 兼容、ElevenLabs、AIRONGCE 声音大模型与阿里百炼（qwen-tts / qwen3-tts-flash / CosyVoice / MiniMax，含声音复刻音色）</div></div>
+          <div><div class="card-title">配音 <span class="optional">可不启用</span></div><div class="card-sub">Edge TTS 免费无需密钥；也支持 OpenAI 兼容、ElevenLabs、AIRONGCE 声音大模型与阿里百炼（qwen-tts / qwen3-tts-flash / CosyVoice / MiniMax，含声音复刻音色）</div></div>
           <span class="pill ${s.tts.enabled ? "pill-soft" : "pill-brand"}">${s.tts.enabled ? esc(s.tts.provider === "airongce" ? "AIRONGCE 声音大模型" : s.tts.provider) : "已关闭，画面模型出声"}</span>
         </div>
         <div class="card-body">

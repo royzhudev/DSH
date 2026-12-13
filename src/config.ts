@@ -177,7 +177,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     fallbackToOffline: true,
   },
   tts: {
-    enabled: true,
+    // 配音是可选模块：默认不启用，需要配音时在设置页打开。
+    enabled: false,
     provider: "edge",
     voice: "zh-CN-XiaoxiaoNeural",
     rate: 1.0,
@@ -236,9 +237,8 @@ export const DEFAULT_CONFIG: AppConfig = {
     timeoutMs: 300_000,
   },
   lipsync: {
-    // 总开关默认打开，但供应商默认 none，因此默认不会调用；
-    // 选好百炼 VideoRetalk 并填 Key 后才真正生效，关掉总开关则完全跳过。
-    enabled: true,
+    // 口型同步是可选模块：默认不启用，需要口型对齐时在设置页打开并配置供应商。
+    enabled: false,
     provider: "none",
     baseUrl: "https://dashscope.aliyuncs.com",
     model: "videoretalk",

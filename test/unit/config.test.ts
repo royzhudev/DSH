@@ -26,17 +26,30 @@ test("loadConfig 合并配置文件、环境变量和命令行覆盖", async () 
   assert.equal(config.libraryDir, path.join(dir, "materials"));
 });
 
-test("tts.enabled 默认开启，可在配置文件里关闭", async () => {
+test("tts.enabled 默认关闭，可在配置文件里打开", async () => {
   const dir = await makeTempDir();
   const defaults = loadConfig({ cwd: dir, env: {} });
-  assert.equal(defaults.tts.enabled, true);
+  assert.equal(defaults.tts.enabled, false);
   await fs.writeFile(
     path.join(dir, "video-agent.config.json"),
-    JSON.stringify({ tts: { enabled: false, provider: "silent" } }),
+    JSON.stringify({ tts: { enabled: true, provider: "silent" } }),
     "utf8",
   );
   const config = loadConfig({ cwd: dir, env: {} });
-  assert.equal(config.tts.enabled, false);
+  assert.equal(config.tts.enabled, true);
+});
+
+test("lipsync.enabled 默认关闭，可在配置文件里打开", async () => {
+  const dir = await makeTempDir();
+  const defaults = loadConfig({ cwd: dir, env: {} });
+  assert.equal(defaults.lipsync.enabled, false);
+  await fs.writeFile(
+    path.join(dir, "video-agent.config.json"),
+    JSON.stringify({ lipsync: { enabled: true, provider: "dashscope", apiKey: "sk-test" } }),
+    "utf8",
+  );
+  const config = loadConfig({ cwd: dir, env: {} });
+  assert.equal(config.lipsync.enabled, true);
 });
 
 test("loadConfig 拒绝不存在的显式配置文件", async () => {
@@ -68,7 +81,7 @@ test("AIRONGCE 配音固定接口地址和默认声音模型，只凭 Key 就能
 test("AIRONGCE 配音缺少 Key 时给出明确错误", async () => {
   const dir = await makeTempDir();
   assert.throws(
-    () => loadConfig({ cwd: dir, env: { TTS_PROVIDER: "airongce" } }),
+    () => loadConfig({ cwd: dir, env: { TTS_ENABLED: "true", TTS_PROVIDER: "airongce" } }),
     (error: unknown) => error instanceof AppError && error.code === "CONFIG_MISSING_API_KEY",
   );
 });
