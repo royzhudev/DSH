@@ -54,10 +54,10 @@ export interface VideoGenModelOption {
   ratios?: readonly string[];
   /** 默认输出比例；留空时按竖屏 9:16。 */
   defaultRatio?: string;
-  /** 实际发给平台的模型名；不填时等于 id（H3 的两种请求形状共用 MiniMax-H3）。 */
+  /** 实际发给平台的模型名；不填时等于 id。 */
   requestModel?: string;
-  /** H3 的请求形状：flat（duration/resolution/ratio）或 tokease（seconds/size）。 */
-  h3Shape?: "flat" | "tokease";
+  /** H3 使用扁平 duration/resolution/ratio 请求形状。 */
+  h3Shape?: "flat";
 }
 
 /** One API Lumi 文档里的 Seedance 模型；2.5 最高 1080p，2.0 系列为 4k/720p。 */
@@ -130,20 +130,6 @@ export const AIRONGCE_VIDEO_MODEL_OPTIONS: readonly VideoGenModelOption[] = [
     ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
     defaultRatio: "16:9",
     h3Shape: "flat",
-  },
-  {
-    id: "MiniMax-H3:tokease",
-    label: "MiniMax-H3 · 词易兼容（4–15 秒，768P/2K，仅文字）",
-    hint: "历史词易协议：seconds + size 扁平字段，仅建议文字生成；4–15 秒，768P/2K。",
-    requestModel: "MiniMax-H3",
-    minDurationSec: 4,
-    maxDurationSec: 15,
-    resolutions: ["768P", "2K"],
-    defaultResolution: "768P",
-    // 词易兼容只收 seconds/size，不改比例；隐藏比例选择避免造成可用假象。
-    ratios: [],
-    defaultRatio: "16:9",
-    h3Shape: "tokease",
   },
 ] as const;
 
@@ -1110,7 +1096,11 @@ function normalizeVideoGenProtocol(config: AppConfig): void {
     config.videoGen.pollIntervalMs = 10_000;
     config.videoGen.timeoutMs = 900_000;
     config.videoGen.resultPath = "";
-    if (!AIRONGCE_VIDEO_MODEL_OPTIONS.some((item) => item.id === config.videoGen.model.trim())) {
+    const model = config.videoGen.model.trim();
+    // 词易兼容选项已下线；旧配置保留 H3，改用网关实测可用的扁平请求形状。
+    if (model === "MiniMax-H3:tokease") {
+      config.videoGen.model = "MiniMax-H3";
+    } else if (!AIRONGCE_VIDEO_MODEL_OPTIONS.some((item) => item.id === model)) {
       config.videoGen.model = AIRONGCE_VIDEO_MODEL_OPTIONS[0]!.id;
     }
   }

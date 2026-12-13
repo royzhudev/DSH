@@ -435,7 +435,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       };
     }
     if (this.protocol() === "airongce") {
-      // AIRONGCE 只开放 seedance2.0-mini / seedance2.5 / MiniMax-H3（词易兼容为文字档）。
+      // AIRONGCE 只开放 seedance2.0-mini / seedance2.5 / MiniMax-H3。
       // 地址、提交/查询路径固定，模型档位与请求体由这里统一生成，设置页不再暴露技术参数。
       const selected = AIRONGCE_VIDEO_MODEL_OPTIONS.find((item) => item.id === this.settings.model.trim());
       const model = selected?.requestModel ?? this.settings.model.trim();
@@ -452,14 +452,6 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         requestedRatio && selected?.ratios?.includes(requestedRatio)
           ? requestedRatio
           : (selected?.defaultRatio ?? "16:9");
-
-      // H3 · 词易兼容：历史正式环境使用 seconds/size 扁平字段，仅开放文字生成。
-      if (selected?.h3Shape === "tokease") {
-        if (referenceImages.length > 0 || image) {
-          this.logger.warn("MiniMax-H3 词易协议仅建议文字生成，已忽略参考图；需要参考图请改选 MiniMax-H3");
-        }
-        return { model, prompt: request.prompt, seconds: String(duration), size: resolution };
-      }
 
       // H3 默认形状：当前 AIRONGCE 网关实测接受扁平 duration/resolution/ratio 和 images；
       // 参考图最多 9 张（实测 2 张可用），不混入 Seedance 的 metadata。

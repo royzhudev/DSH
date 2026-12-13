@@ -336,6 +336,27 @@ test("loadConfig 把旧版 AIRONGCE HTTP 地址迁到 HTTPS，并识别新域名
   assert.equal(inferred.videoGen.baseUrl, "https://one.airongce.com");
 });
 
+test("loadConfig 把已下线的 MiniMax-H3 词易兼容选项迁到 MiniMax-H3", async () => {
+  const dir = await makeTempDir();
+  await fs.mkdir(path.join(dir, "data"), { recursive: true });
+  await fs.writeFile(
+    path.join(dir, "data", "settings.json"),
+    JSON.stringify({
+      videoGen: {
+        channel: "airongce-seedance",
+        provider: "http",
+        protocol: "airongce",
+        baseUrl: "https://one.airongce.com",
+        model: "MiniMax-H3:tokease",
+        apiKey: "sk-airongce",
+      },
+    }),
+    "utf8",
+  );
+  const config = loadConfig({ cwd: dir, env: {} });
+  assert.equal(config.videoGen.model, "MiniMax-H3");
+});
+
 test("loadConfig 把 One API Lumi 的 /v1 前缀收回域名并迁移旧 Seedance 路径", async () => {
   const dir = await makeTempDir();
   await fs.mkdir(path.join(dir, "data"), { recursive: true });

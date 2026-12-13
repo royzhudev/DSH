@@ -198,7 +198,6 @@ test("SettingsStore 选中 AIRONGCE 渠道后只填 API Key，模型可切换并
     "seedance2.0-mini",
     "seedance2.5",
     "MiniMax-H3",
-    "MiniMax-H3:tokease",
   ]);
 
   await store.update({
