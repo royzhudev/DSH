@@ -660,8 +660,10 @@ test(
         logger: silentLogger,
         ttsProvider,
         videoGenProvider: videoGenProvider as never,
+        visualStyle: "2d-anime",
       });
       assert.equal(ttsCalls, 0, "关闭配音后不应调用 TTS");
+      assert.ok(prompts.every((prompt) => prompt.includes("2D 动漫")), "画面提示词应带上创作页选择的风格");
       assert.ok(prompts.length >= 2);
       assert.ok(prompts.every((prompt) => prompt.includes("同期声")), "画面提示词应要求模型生成同期声");
       assert.ok(audioRequests.every(Boolean), "关闭配音时应要求画面模型生成音轨");

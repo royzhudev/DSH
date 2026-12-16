@@ -27,6 +27,7 @@ import {
   type ImageGenModelOption,
 } from "../imagegen/models.js";
 import { ensureDir } from "../util/fs.js";
+import { VIDEO_STYLE_OPTIONS, type VideoStyleOption } from "../video-style.js";
 
 /** 每用户可编辑的个人设置：模型 API Key、音色、画面渠道与个人偏好。 */
 export const PERSONAL_SECTIONS = [
@@ -92,6 +93,8 @@ export interface SettingsView {
   imageGen: Record<string, unknown> & { apiKeySet: boolean; apiKeyHint?: string };
   /** AIRONGCE 可切换的文生图模型；前端据此渲染下拉框并显示模型说明。 */
   imageGenModels: readonly ImageGenModelOption[];
+  /** 创作页可选的画面风格；按真人/2D/3D 分组渲染。 */
+  videoStyles: readonly VideoStyleOption[];
   lipsync: Record<string, unknown> & { apiKeySet: boolean; apiKeyHint?: string };
   server: { host: string; port: number; publicBaseUrl: string };
   paths: { outputDir: string; libraryDir: string; castDir: string; settingsFile: string };
@@ -145,6 +148,7 @@ export function serializeSettings(
     videoGenChannels: SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS,
     imageGen: sections.imageGen as SettingsView["imageGen"],
     imageGenModels: AIRONGCE_IMAGE_MODEL_OPTIONS,
+    videoStyles: VIDEO_STYLE_OPTIONS,
     lipsync: sections.lipsync as SettingsView["lipsync"],
     server: {
       host: config.server.host,

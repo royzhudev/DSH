@@ -17,7 +17,8 @@ import type {
 import type { Logger } from "../logger.js";
 import { createJobId, runPipeline } from "../pipeline.js";
 import { AppError, toErrorMessage } from "../errors.js";
-import { isVideoEditSupported } from "../config.js";
+import { SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../config.js";
+import { isVideoStyleId } from "../video-style.js";
 import { STORY_MAX_LENGTH } from "../preflight.js";
 import { concatSegments } from "../render/concat.js";
 import { extractPoster } from "../media/ffmpeg.js";
@@ -156,6 +157,29 @@ export function validateOptions(options: JobOptions, config: AppConfig): void {
       status: 400,
     });
   }
+  if (options.videoModel !== undefined) {
+    if (typeof options.videoModel !== "string" || !options.videoModel.trim() || options.videoModel.length > 120) {
+      throw new AppError("画面模型名称不能为空且不能超过 120 个字符", {
+        code: "INVALID_OPTIONS",
+        status: 400,
+      });
+    }
+    const channel = SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS.find(
+      (item) => item.channel === config.videoGen.channel,
+    );
+    if (channel?.models?.length && !channel.models.some((item) => item.id === options.videoModel!.trim())) {
+      throw new AppError(`当前画面渠道不支持模型：${options.videoModel}`, {
+        code: "INVALID_OPTIONS",
+        status: 400,
+      });
+    }
+  }
+  if (options.aspectRatio !== undefined && options.aspectRatio !== "9:16" && options.aspectRatio !== "16:9") {
+    throw new AppError("画面比例只支持 9:16 或 16:9", { code: "INVALID_OPTIONS", status: 400 });
+  }
+  if (options.visualStyle !== undefined && !isVideoStyleId(options.visualStyle)) {
+    throw new AppError("不支持的画面风格", { code: "INVALID_OPTIONS", status: 400 });
+  }
   if (options.story !== undefined) {
     if (typeof options.story !== "string") {
       throw new AppError("剧本/大纲必须是文本", { code: "INVALID_OPTIONS", status: 400 });
@@ -194,6 +218,17 @@ export function buildJobConfig(config: AppConfig, options: JobOptions): AppConfi
   if (options.subtitlesEnabled !== undefined) next.subtitles.enabled = options.subtitlesEnabled;
   if (options.allowUnmatched !== undefined) next.materials.allowUnmatched = options.allowUnmatched;
   if (options.videoGenEnabled === false) next.videoGen.provider = "none";
+  if (options.videoModel !== undefined) next.videoGen.model = options.videoModel.trim();
+  if (options.aspectRatio !== undefined) {
+    next.videoGen.ratio = options.aspectRatio;
+    if (options.aspectRatio === "16:9") {
+      next.video.width = 1920;
+      next.video.height = 1080;
+    } else {
+      next.video.width = 1080;
+      next.video.height = 1920;
+    }
+  }
   if (next.tts.enabled && next.tts.provider === "openai" && !next.tts.apiKey) {
     throw new AppError("配音供应商为 openai 但未配置 API Key", {
       code: "CONFIG_MISSING_API_KEY",
@@ -657,6 +692,7 @@ export class JobManager {
             story: record.options.story,
             castIds: record.options.castIds,
             dialogue: record.options.dialogue,
+            visualStyle: record.options.visualStyle,
             script: record.options.script,
             publicMediaUrl:
               record.publicBaseUrl && this.publicMedia
