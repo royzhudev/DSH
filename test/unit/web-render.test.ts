@@ -72,3 +72,10 @@ test("创作页品控下方有 AI 对话优化框，并带上当前脚本与品�
   assert.match(apply, /preview\.script = message\.script/);
   assert.match(apply, /renderPreview\(preview\)/);
 });
+
+test("创作页画面风格覆盖真人、2D、3D、定格并显示内置数量", async () => {
+  const source = await fs.readFile(path.join(process.cwd(), "web/js/app.js"), "utf8");
+  assert.match(source, /const styleGroups = \["真人", "2D", "3D", "定格"\]/);
+  assert.match(source, /内置 \$\{videoStyles\.length\} 种/);
+  assert.match(source, /覆盖真人 \/ 2D \/ 3D \/ 定格/);
+});

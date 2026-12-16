@@ -1169,7 +1169,7 @@ async function renderCreate() {
   const activeVideoModel =
     videoModels.find((item) => item.id === settings.videoGen.model) ?? videoModels[0];
   const videoStyles = settings.videoStyles ?? [];
-  const styleGroups = ["真人", "2D", "3D"]
+  const styleGroups = ["真人", "2D", "3D", "定格"]
     .map((group) => {
       const items = videoStyles.filter((item) => item.group === group);
       if (!items.length) return "";
@@ -1245,7 +1245,7 @@ async function renderCreate() {
                 <select class="select" id="create-visual-style">
                   ${styleGroups}
                 </select>
-                <span class="hint">风格会写进每个分镜的 AI 画面提示词</span>
+                <span class="hint">风格会写进每个分镜的 AI 画面提示词；内置 ${videoStyles.length} 种，覆盖真人 / 2D / 3D / 定格</span>
               </div>
             </div>
           </div>

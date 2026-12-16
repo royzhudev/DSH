@@ -303,6 +303,7 @@ test(
     assert.ok(initial.settings.videoStyles.some((item) => item.id === "live-action"));
     assert.ok(initial.settings.videoStyles.some((item) => item.group === "2D"));
     assert.ok(initial.settings.videoStyles.some((item) => item.group === "3D"));
+    assert.ok(initial.settings.videoStyles.some((item) => item.group === "定格"));
     const airongceChannel = initial.settings.videoGenChannels.find(
       (item) => item.channel === "airongce-seedance",
     );
