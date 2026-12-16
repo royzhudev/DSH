@@ -175,6 +175,28 @@ export class OpenAiScriptProvider implements ScriptProvider {
     return script;
   }
 
+  /** 用同一套脚本模型做多轮对话/分镜优化；仍然走脚本接口的鉴权、超时和重试。 */
+  async complete(
+    system: string,
+    messages: Array<{ role: "user" | "assistant"; content: string }>,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const apiKey = this.config.apiKey;
+    if (!apiKey) {
+      throw new AppError("未配置脚本接口密钥 SCRIPT_API_KEY", { code: "CONFIG_MISSING_API_KEY" });
+    }
+    return this.requestCompletion(
+      {
+        model: this.config.model,
+        temperature: this.config.temperature,
+        response_format: { type: "json_object" },
+        messages: [{ role: "system", content: system }, ...messages],
+      },
+      apiKey,
+      signal,
+    );
+  }
+
   private async requestCompletion(
     body: unknown,
     apiKey: string,
