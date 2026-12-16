@@ -13,6 +13,8 @@ const AIRONGCE_TTS_VOICES = [
   ["longanfengyue_v3.1", "龙安风悦 · v3.1 女声"],
 ];
 const AIRONGCE_TTS_BASE_URL = "https://one.airongce.com/v1";
+/** 自动分镜上限，和 src/script/auto.ts 保持一致。 */
+const AUTO_SEGMENTS_MAX = 10;
 
 const EDGE_VOICES = [
   ["zh-CN-XiaoxiaoNeural", "晓晓 · 女声（默认）"],
@@ -841,7 +843,7 @@ function renderPreview(data) {
       <div class="script-meta">
         <span class="pill pill-soft">${data.durationMode === "auto" ? "自动时长" : `目标 ${esc(data.targetDurationSec)} 秒`}</span>
         ${Number(data.estimatedDurationSec) > 0 ? `<span class="pill pill-brand" id="preview-total-duration">预计 ${formatDuration(Number(data.estimatedDurationSec))}</span>` : ""}
-        <span class="pill pill-soft">${esc(script.segments.length)} 个分镜</span>
+        <span class="pill pill-soft">${data.segmentsMode === "auto" ? "自动 · " : ""}${esc(script.segments.length)} 个分镜</span>
         ${(data.cast ?? []).length ? `<span class="pill pill-soft">${esc(data.cast.length)} 个角色/道具</span>` : ""}
         <span class="pill pill-brand">可直接修改</span>
       </div>
@@ -909,9 +911,14 @@ function syncPreviewStale() {
   const sameDuration =
     (preview.durationMode ?? "fixed") === mode &&
     (mode === "auto" || Number(preview.targetDurationSec) === Number(values.targetDurationSec));
+  const segmentsMode = values.segmentsAuto ? "auto" : "fixed";
+  const sameSegments =
+    (preview.segmentsMode ?? "fixed") === segmentsMode &&
+    (segmentsMode === "auto" || Number(preview.maxSegments) === Number(values.maxSegments));
   setPreviewStale(
     preview.topic !== values.topic ||
       !sameDuration ||
+      !sameSegments ||
       (preview.visualStyle ?? "live-action") !== values.visualStyle,
   );
 }
@@ -1145,8 +1152,10 @@ async function renderCreate() {
             <div class="field">
               <label for="segments">分镜数量</label>
               <select class="select" id="segments">
+                <option value="auto">自动（按剧情决定，最多 ${AUTO_SEGMENTS_MAX} 个）</option>
                 ${segmentOptions.map((value) => `<option value="${value}" ${value === Number(settings.script.maxSegments) ? "selected" : ""}>${value === 1 ? "1 个分镜（一镜到底）" : `${value} 个分镜`}</option>`).join("")}
               </select>
+              <span class="hint">自动会按剧情拆镜；选择数字则固定镜头数</span>
             </div>
           </div>
 
@@ -1276,6 +1285,10 @@ async function renderCreate() {
     updateCastPickerSelection();
   });
 
+  document.getElementById("segments")?.addEventListener("change", () => {
+    syncPreviewStale();
+  });
+
   document.getElementById("duration").addEventListener("click", (event) => {
     const button = event.target.closest("button[data-value]");
     if (!button) return;
@@ -1301,7 +1314,11 @@ function readCreateForm() {
     castIds: state.castDenied ? undefined : (state.castIds ?? []),
     durationAuto: activeDuration?.dataset.value === "auto",
     targetDurationSec: activeDuration?.dataset.value === "auto" ? undefined : Number(activeDuration?.dataset.value ?? 15),
-    maxSegments: Number(document.getElementById("segments")?.value ?? 6),
+    segmentsAuto: document.getElementById("segments")?.value === "auto",
+    maxSegments:
+      document.getElementById("segments")?.value === "auto"
+        ? AUTO_SEGMENTS_MAX
+        : Number(document.getElementById("segments")?.value ?? 6),
     voice,
     subtitlesEnabled: Boolean(document.getElementById("subtitles")?.checked),
     videoGenEnabled: Boolean(document.getElementById("videogen")?.checked),
@@ -1330,7 +1347,7 @@ async function previewScript() {
         story: values.story || undefined,
         castIds: values.castIds,
         ...(values.durationAuto ? { durationMode: "auto" } : { targetDurationSec: values.targetDurationSec }),
-        maxSegments: values.maxSegments,
+        ...(values.segmentsAuto ? { segmentsMode: "auto" } : { maxSegments: values.maxSegments }),
         visualStyle: values.visualStyle,
         ...(values.dialogue ? { dialogue: true } : {}),
       },
@@ -1339,6 +1356,7 @@ async function previewScript() {
       ...data,
       topic: values.topic,
       durationMode: values.durationAuto ? "auto" : "fixed",
+      segmentsMode: values.segmentsAuto ? "auto" : "fixed",
       visualStyle: values.visualStyle,
       edited: false,
     };
@@ -1355,7 +1373,7 @@ async function previewScript() {
 async function createVideo() {
   const values = readCreateForm();
   if (state.previewStale) {
-    toast("主题、目标时长或画面风格已修改，请重新生成脚本预览后再开始生成", "error");
+    toast("主题、目标时长、分镜数量或画面风格已修改，请重新生成脚本预览后再开始生成", "error");
     return;
   }
   if (!values.topic) {
@@ -1367,7 +1385,7 @@ async function createVideo() {
   const body = {
     topic: values.topic,
     ...(values.durationAuto ? { durationMode: "auto" } : { targetDurationSec: values.targetDurationSec }),
-    maxSegments: values.maxSegments,
+    ...(values.segmentsAuto ? { segmentsMode: "auto" } : { maxSegments: values.maxSegments }),
     subtitlesEnabled: values.subtitlesEnabled,
     videoGenEnabled: values.videoGenEnabled,
     aspectRatio: values.aspectRatio,

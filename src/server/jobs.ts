@@ -18,6 +18,7 @@ import type {
 } from "../types.js";
 import type { Logger } from "../logger.js";
 import { createJobId, runPipeline } from "../pipeline.js";
+import { AUTO_SEGMENTS_MAX } from "../script/auto.js";
 import { AppError, toErrorMessage } from "../errors.js";
 import { SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../config.js";
 import { isVideoStyleId } from "../video-style.js";
@@ -146,7 +147,7 @@ export function validateOptions(options: JobOptions, config: AppConfig): void {
       throw new AppError("目标时长必须在 5 到 600 秒之间", { code: "INVALID_OPTIONS", status: 400 });
     }
   }
-  if (options.maxSegments !== undefined) {
+  if (!options.segmentsAuto && options.maxSegments !== undefined) {
     if (!Number.isFinite(options.maxSegments) || options.maxSegments < 1 || options.maxSegments > 20) {
       throw new AppError("分镜数量必须在 1 到 20 之间（1 表示一镜到底）", { code: "INVALID_OPTIONS", status: 400 });
     }
@@ -222,7 +223,9 @@ export function buildJobConfig(config: AppConfig, options: JobOptions): AppConfi
   if (!options.durationAuto && options.targetDurationSec !== undefined) {
     next.script.targetDurationSec = Math.round(options.targetDurationSec);
   }
-  if (options.maxSegments !== undefined) {
+  if (options.segmentsAuto) {
+    next.script.maxSegments = AUTO_SEGMENTS_MAX;
+  } else if (options.maxSegments !== undefined) {
     next.script.maxSegments = Math.round(options.maxSegments);
   }
   if (options.ttsProvider !== undefined) next.tts.provider = options.ttsProvider;
@@ -981,6 +984,7 @@ export class JobManager {
             dialogue: record.options.dialogue,
             visualStyle: record.options.visualStyle,
             durationAuto: record.options.durationAuto,
+            segmentsAuto: record.options.segmentsAuto,
             script: record.options.script,
             publicMediaUrl:
               record.publicBaseUrl && this.publicMedia

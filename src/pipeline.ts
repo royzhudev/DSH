@@ -125,6 +125,8 @@ export interface RunPipelineOptions {
   visualStyle?: string;
   /** 自动时长：脚本按内容自然展开，分镜时长按台词/正常语速估算。 */
   durationAuto?: boolean;
+  /** 自动分镜：由脚本模型按剧情决定镜头数，不固定 maxSegments。 */
+  segmentsAuto?: boolean;
   /**
    * 把本地角色/道具图转成平台可访问的公网 URL。
    * 用于网页任务自动识别当前公网访问地址（One API Lumi 只接受公网图片）。
@@ -471,6 +473,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       ...(options.dialogue ? { dialogue: true } : {}),
       ...(options.visualStyle ? { visualStyle: options.visualStyle } : {}),
       ...(options.durationAuto ? { durationAuto: true } : {}),
+      ...(options.segmentsAuto ? { segmentsAuto: true } : {}),
       ...(cast.length > 0 ? { cast: castPromptInput(cast) } : {}),
     };
     let script;

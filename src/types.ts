@@ -477,6 +477,8 @@ export interface JobOptions {
   targetDurationSec?: number;
   /** 自动时长：不预设总时长，按脚本台词与正常语速自然生成。 */
   durationAuto?: boolean;
+  /** 自动分镜：不预设镜头数，由脚本模型按剧情决定（受安全上限约束）。 */
+  segmentsAuto?: boolean;
   maxSegments?: number;
   ttsProvider?: TtsProviderName;
   voice?: string;
@@ -504,6 +506,8 @@ export interface ScriptRequest {
   targetDurationSec: number;
   /** 自动时长：不要求模型凑到固定总时长，按内容自然展开。 */
   durationAuto?: boolean;
+  /** 自动分镜：不要求固定镜头数，由模型按剧情自然拆分。 */
+  segmentsAuto?: boolean;
   maxSegments: number;
   availableTags: string[];
   /** 用户提供的剧本/大纲，生成分镜时必须遵循。 */

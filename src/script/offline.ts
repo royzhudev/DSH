@@ -33,7 +33,20 @@ export class OfflineScriptProvider implements ScriptProvider {
     ];
 
     // 创作页支持 1–10 个分镜；离线模板至少能完整覆盖到 10 段。
-    const count = Math.max(1, Math.min(10, request.maxSegments));
+    const maxSegments = Math.max(1, Math.min(10, request.maxSegments));
+    // 自动模式没有固定镜头数：离线兜底按主题和剧本长度粗略决定，避免总生成同一数量。
+    const count = request.segmentsAuto
+      ? Math.max(
+          1,
+          Math.min(
+            maxSegments,
+            2 +
+              Math.ceil(topic.length / 80) +
+              Math.ceil((request.story?.trim().length ?? 0) / 160) +
+              (request.dialogue ? 1 : 0),
+          ),
+        )
+      : maxSegments;
     const cast = request.cast ?? [];
     const dialogue = request.dialogue === true;
     const speakers = cast.filter((item) => item.kind === "character").map((item) => item.name);

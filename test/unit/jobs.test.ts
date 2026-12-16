@@ -71,3 +71,12 @@ test("任务选项：自动时长跳过固定秒数校验，不覆盖设置里�
   assert.equal(next.script.targetDurationSec, config.script.targetDurationSec);
   assert.throws(() => validateOptions({ targetDurationSec: 1 }, config), /目标时长/);
 });
+
+test("任务选项：自动分镜跳过固定数量校验，并限制在安全上限", async () => {
+  const dir = await makeTempDir();
+  const config = makeTestConfig(dir);
+  assert.doesNotThrow(() => validateOptions({ segmentsAuto: true, maxSegments: 0 }, config));
+  const next = buildJobConfig(config, { segmentsAuto: true, maxSegments: 1 });
+  assert.equal(next.script.maxSegments, 10);
+  assert.throws(() => validateOptions({ maxSegments: 0 }, config), /分镜数量/);
+});

@@ -118,6 +118,21 @@ test("离线脚本支持最多 10 个分镜", async () => {
   assert.ok(script.segments.every((segment) => segment.narration && segment.scene && segment.shot));
 });
 
+test("离线脚本自动分镜按内容决定数量，不固定等于上限", async () => {
+  const provider = new OfflineScriptProvider();
+  const short = await provider.generate({ ...BASE_REQUEST, maxSegments: 10, segmentsAuto: true });
+  assert.ok(short.segments.length >= 2);
+  assert.ok(short.segments.length < 10, "自动分镜不应直接等于 maxSegments");
+  const long = await provider.generate({
+    ...BASE_REQUEST,
+    maxSegments: 10,
+    segmentsAuto: true,
+    story: "林小满在钟表店遇到一位神秘客人，客人拿出一块旧怀表。".repeat(12),
+  });
+  assert.ok(long.segments.length > short.segments.length, "剧情更长时应自然拆出更多镜头");
+  assert.ok(long.segments.length <= 10);
+});
+
 test("normalizeScript 支持一镜到底的单个分镜", () => {
   const script = normalizeScript(
     {
@@ -279,7 +294,7 @@ test("脚本提示词：创作页选择的画面风格会约束所有分镜", as
   assert.match(userPrompt, /不要在场景里写与画风冲突/);
 });
 
-test("脚本提示词：自动时长不要求模型凑固定总时长", async () => {
+test("脚本提示词：自动时长不凑总时长，自动分镜不固定镜头数", async () => {
   const settings: ScriptSettings = {
     ...DEFAULT_CONFIG.script,
     provider: "openai",
@@ -315,6 +330,11 @@ test("脚本提示词：自动时长不要求模型凑固定总时长", async ()
   assert.match(userPrompt, /不预设总时长/);
   assert.match(userPrompt, /正常口播语速/);
   assert.doesNotMatch(userPrompt, /目标总时长约 30 秒/);
+
+  await provider.generate({ ...BASE_REQUEST, segmentsAuto: true });
+  assert.match(userPrompt, /分镜数量按剧情自然决定/);
+  assert.match(userPrompt, /最多不超过 5 个/);
+  assert.doesNotMatch(userPrompt, /拆成 3 到 5 个分镜/);
 });
 
 test("normalizeScript 丢掉内容完全相同的分镜，避免同一个镜头反复播放", () => {
