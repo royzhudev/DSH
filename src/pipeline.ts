@@ -31,6 +31,7 @@ import { MaterialLibrary } from "./materials/library.js";
 import { matchMaterial, materialTagPool } from "./materials/match.js";
 import { CastLibrary, castSummary, resolveCastNames, selectCastAssets } from "./cast/library.js";
 import { buildShotPrompt } from "./cast/prompt.js";
+import { videoStyleSuffix } from "./video-style.js";
 import { isAiVideoEnabled, videoGenChannelOption } from "./config.js";
 import { preflightVideoJob } from "./preflight.js";
 import { burnSegmentSubtitles, renderSegment } from "./render/segment.js";
@@ -119,6 +120,8 @@ export interface RunPipelineOptions {
   script?: Script;
   /** 对话模式：分镜按人物台词生成，并按说话人分配音色。 */
   dialogue?: boolean;
+  /** 创作页选择的画面风格 id；影响每个分镜的画面提示词。 */
+  visualStyle?: string;
   /**
    * 把本地角色/道具图转成平台可访问的公网 URL。
    * 用于网页任务自动识别当前公网访问地址（One API Lumi 只接受公网图片）。
@@ -397,6 +400,10 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     throw new AppError("主题不能超过 200 个字符", { code: "INVALID_TOPIC", status: 400 });
   }
   const story = options.story?.trim() || undefined;
+  const styleSuffix = videoStyleSuffix(
+    options.visualStyle,
+    config.video.width >= config.video.height ? "16:9" : "9:16",
+  );
 
   let currentStage: JobStage = "preflight";
   const report = (progress: JobProgress): void => {
@@ -784,6 +791,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           cast: plan.cast,
           ...(variation ? { variation } : {}),
           ...(useTts ? {} : { nativeAudio: true }),
+          styleSuffix,
         });
         logger.info(
           `分镜 ${index + 1}/${plans.length} 画面提示词：${shotPrompt.split("\n")[1] ?? shotPrompt.slice(0, 40)}`,

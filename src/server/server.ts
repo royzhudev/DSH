@@ -467,6 +467,24 @@ function parseJobOptions(body: Record<string, unknown>): JobOptions {
   if (subtitlesEnabled !== undefined) options.subtitlesEnabled = subtitlesEnabled;
   const videoGenEnabled = optionalBoolean(body, "videoGenEnabled", "AI 画面开关");
   if (videoGenEnabled !== undefined) options.videoGenEnabled = videoGenEnabled;
+  if (body.videoModel !== undefined && body.videoModel !== null) {
+    if (typeof body.videoModel !== "string") {
+      throw new AppError("画面模型必须是文本", { code: "INVALID_OPTIONS", status: 400 });
+    }
+    if (body.videoModel.trim()) options.videoModel = body.videoModel.trim();
+  }
+  if (body.aspectRatio !== undefined && body.aspectRatio !== null) {
+    if (body.aspectRatio !== "9:16" && body.aspectRatio !== "16:9") {
+      throw new AppError("画面比例只支持 9:16 或 16:9", { code: "INVALID_OPTIONS", status: 400 });
+    }
+    options.aspectRatio = body.aspectRatio;
+  }
+  if (body.visualStyle !== undefined && body.visualStyle !== null) {
+    if (typeof body.visualStyle !== "string") {
+      throw new AppError("画面风格必须是文本", { code: "INVALID_OPTIONS", status: 400 });
+    }
+    options.visualStyle = body.visualStyle;
+  }
   const allowUnmatched = optionalBoolean(body, "allowUnmatched", "素材兜底开关");
   if (allowUnmatched !== undefined) options.allowUnmatched = allowUnmatched;
   const story = optionalStory(body);
@@ -774,7 +792,7 @@ function apiIndex(config: AppConfig): Record<string, unknown> {
       deleteUser: "DELETE /api/users/:id（管理员）",
       changeOwnPassword: "POST /api/me/password {currentPassword, password}",
       createVideo:
-        "POST /api/videos {topic, story?, castIds?, targetDurationSec?, maxSegments?, voice?, ...}",
+        "POST /api/videos {topic, story?, castIds?, targetDurationSec?, maxSegments?, voice?, videoModel?, aspectRatio?: \"9:16\"|\"16:9\", visualStyle?, ...}",
       listVideos: "GET /api/videos",
       videoStatus: "GET /api/videos/:id",
       videoFile: "GET /api/videos/:id/video",

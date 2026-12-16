@@ -230,6 +230,16 @@ test(
     // 脚本供应商收敛为 AIRONGCE，设置页不再提供供应商下拉框。
     assert.doesNotMatch(scriptText, /id="script-provider"/);
     assert.match(scriptText, /\/api\/videos\/\$\{job\.id\}\/edit/);
+    const createStart = scriptText.indexOf("async function renderCreate()");
+    const createEnd = scriptText.indexOf("function readCreateForm()", createStart);
+    assert.ok(createStart >= 0 && createEnd > createStart, "应能定位创作页渲染函数");
+    const createSource = scriptText.slice(createStart, createEnd);
+    assert.match(createSource, /制作设定/);
+    assert.match(createSource, /id="create-video-model"/);
+    assert.match(createSource, /id="create-aspect-ratio"/);
+    assert.match(createSource, /id="create-visual-style"/);
+    assert.match(createSource, /9:16 竖屏/);
+    assert.match(createSource, /16:9 横屏/);
     // 设置页不再显示账号密码卡，且配音卡整体位于口型同步卡之后。
     const settingsStart = scriptText.indexOf("async function renderSettings()");
     const collectStart = scriptText.indexOf("function collectSettings()", settingsStart);
@@ -265,6 +275,7 @@ test(
         }>;
         imageGen: { model: string; baseUrl: string; provider: string };
         imageGenModels: Array<{ id: string; label: string; supportsNegativePrompt: boolean }>;
+        videoStyles: Array<{ id: string; group: string; label: string }>;
       };
     };
     assert.equal(initial.settings.script.apiKeySet, false);
@@ -284,6 +295,9 @@ test(
       initial.settings.imageGenModels.map((item) => item.id).sort(),
       ["wan2.7-image", "wan2.7-image-pro"],
     );
+    assert.ok(initial.settings.videoStyles.some((item) => item.id === "live-action"));
+    assert.ok(initial.settings.videoStyles.some((item) => item.group === "2D"));
+    assert.ok(initial.settings.videoStyles.some((item) => item.group === "3D"));
     const airongceChannel = initial.settings.videoGenChannels.find(
       (item) => item.channel === "airongce-seedance",
     );

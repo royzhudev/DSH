@@ -984,6 +984,24 @@ async function renderCreate() {
     (a, b) => a - b,
   );
   const videoGenReady = settings.videoGen.provider === "http";
+  const videoChannel = settings.videoGenChannels?.find((item) => item.channel === settings.videoGen.channel);
+  const videoModels = videoChannel?.models ?? [];
+  const activeVideoModel =
+    videoModels.find((item) => item.id === settings.videoGen.model) ?? videoModels[0];
+  const videoStyles = settings.videoStyles ?? [];
+  const styleGroups = ["真人", "2D", "3D"]
+    .map((group) => {
+      const items = videoStyles.filter((item) => item.group === group);
+      if (!items.length) return "";
+      return `<optgroup label="${attr(group)}">${items
+        .map(
+          (item) =>
+            `<option value="${attr(item.id)}" ${item.id === "live-action" ? "selected" : ""}>${esc(item.label)}</option>`,
+        )
+        .join("")}</optgroup>`;
+    })
+    .join("");
+  const currentAspect = settings.video.width >= settings.video.height ? "16:9" : "9:16";
   const castWithImages = cast.filter((asset) => asset.imageFile).length;
   const voiceCatalog = await loadVoiceCatalog(
     true,
@@ -1015,6 +1033,41 @@ async function renderCreate() {
             <textarea class="textarea" id="story" maxlength="6000" rows="5" placeholder="粘贴剧本或故事大纲，例如：
 林小满在老城区开了一家钟表店，某天一位客人送来一块旧怀表……">${esc(state.createStory)}</textarea>
             <div class="hint-row"><span>填写后分镜会严格按剧本改编；不填则只围绕主题创作</span><span id="story-count">${state.createStory.length} / 6000</span></div>
+          </div>
+
+          <div class="field">
+            <span class="field-label">制作设定</span>
+            <div class="field-grid-3">
+              <div class="field">
+                <label for="create-video-model">视频模型</label>
+                <select class="select" id="create-video-model" ${videoGenReady && videoModels.length ? "" : "disabled"}>
+                  ${videoModels.length
+                    ? videoModels
+                        .map(
+                          (item) =>
+                            `<option value="${attr(item.id)}" ${item.id === activeVideoModel?.id ? "selected" : ""}>${esc(item.label)}</option>`,
+                        )
+                        .join("")
+                    : `<option value="${attr(settings.videoGen.model)}">${esc(settings.videoGen.model)}</option>`}
+                </select>
+                <span class="hint" id="create-video-model-hint">${videoGenReady ? esc(activeVideoModel?.hint ?? "使用设置里当前的画面模型") : "未配置 AI 画面模型，可在设置中启用"}</span>
+              </div>
+              <div class="field">
+                <label for="create-aspect-ratio">画面比例</label>
+                <select class="select" id="create-aspect-ratio">
+                  <option value="9:16" ${currentAspect === "9:16" ? "selected" : ""}>9:16 竖屏</option>
+                  <option value="16:9" ${currentAspect === "16:9" ? "selected" : ""}>16:9 横屏</option>
+                </select>
+                <span class="hint">同时改变 AI 视频请求比例和成片画幅</span>
+              </div>
+              <div class="field">
+                <label for="create-visual-style">画面风格</label>
+                <select class="select" id="create-visual-style">
+                  ${styleGroups}
+                </select>
+                <span class="hint">风格会写进每个分镜的 AI 画面提示词</span>
+              </div>
+            </div>
           </div>
 
           <div class="field">
@@ -1129,6 +1182,12 @@ async function renderCreate() {
     state.createDialogue = Boolean(event.target.checked);
   });
 
+  document.getElementById("create-video-model")?.addEventListener("change", (event) => {
+    const model = videoModels.find((item) => item.id === event.target.value);
+    const hint = document.getElementById("create-video-model-hint");
+    if (hint) hint.textContent = model?.hint ?? "使用设置里当前的画面模型";
+  });
+
   document.getElementById("topic-chips").addEventListener("click", (event) => {
     const chip = event.target.closest("[data-topic]");
     if (!chip) return;
@@ -1184,6 +1243,9 @@ function readCreateForm() {
     voice,
     subtitlesEnabled: Boolean(document.getElementById("subtitles")?.checked),
     videoGenEnabled: Boolean(document.getElementById("videogen")?.checked),
+    videoModel: document.getElementById("create-video-model")?.value || undefined,
+    aspectRatio: document.getElementById("create-aspect-ratio")?.value || "9:16",
+    visualStyle: document.getElementById("create-visual-style")?.value || "live-action",
     dialogue: Boolean(document.getElementById("dialogue")?.checked),
   };
 }
@@ -1239,12 +1301,15 @@ async function createVideo() {
     maxSegments: values.maxSegments,
     subtitlesEnabled: values.subtitlesEnabled,
     videoGenEnabled: values.videoGenEnabled,
+    aspectRatio: values.aspectRatio,
+    visualStyle: values.visualStyle,
     ttsProvider: settings.tts.provider,
     ...(values.castIds ? { castIds: values.castIds } : {}),
     ...(values.dialogue ? { dialogue: true } : {}),
   };
   if (values.story) body.story = values.story;
   if (values.voice) body.voice = values.voice;
+  if (values.videoGenEnabled && values.videoModel) body.videoModel = values.videoModel;
   // 只有预览对应的主题没变时才带上编辑过的脚本，避免改了主题还按旧脚本成片。
   if (state.scriptPreview?.script && state.scriptPreview.topic === values.topic) {
     body.script = state.scriptPreview.script;

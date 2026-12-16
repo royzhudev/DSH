@@ -11,9 +11,11 @@ export interface ShotPromptInput {
   variation?: string;
   /** 配音关闭时，要求画面模型直接生成台词同期声（模型需支持音频）。 */
   nativeAudio?: boolean;
+  /** 创作页选择的画风后缀；未提供时使用横/竖屏真人写实默认值。 */
+  styleSuffix?: string;
 }
 
-const STYLE_SUFFIX = "竖屏 9:16，真实拍摄质感，电影感构图，光线自然，镜头稳定，无文字水印。";
+const DEFAULT_STYLE_SUFFIX = "竖屏 9:16，真人实拍，写实电影质感，电影感构图，光线自然，镜头稳定，无文字水印。";
 
 function castLine(asset: CastAsset): string {
   const label = asset.kind === "character" ? "人物" : "道具";
@@ -31,7 +33,7 @@ function castLine(asset: CastAsset): string {
  * 配合参考图（图生视频）让后续镜头延续同一形象。
  */
 export function buildShotPrompt(input: ShotPromptInput): string {
-  const { topic, index, total, segment, cast, variation, nativeAudio } = input;
+  const { topic, index, total, segment, cast, variation, nativeAudio, styleSuffix } = input;
   const scene = segment.scene?.trim();
   const shot = segment.shot?.trim();
   // 分镜内容一定要进提示词：相邻分镜的 scene/shot 写得很像时，
@@ -56,7 +58,7 @@ export function buildShotPrompt(input: ShotPromptInput): string {
     cast.length > 0
       ? "一致性要求：同一人物/道具在本片不同镜头中外观、服装、光线方向保持一致，延续同一部短剧的影像风格。"
       : "",
-    STYLE_SUFFIX,
+    styleSuffix ?? DEFAULT_STYLE_SUFFIX,
   ];
   return lines.filter(Boolean).join("\n").slice(0, 1500);
 }

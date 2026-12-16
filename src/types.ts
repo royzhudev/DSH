@@ -459,6 +459,12 @@ export interface JobOptions {
   dialogue?: boolean;
   subtitlesEnabled?: boolean;
   videoGenEnabled?: boolean;
+  /** 本次任务覆盖的画面模型；必须是当前渠道可选的模型。 */
+  videoModel?: string;
+  /** 本次任务的成片画幅；同时用于 AI 视频请求比例。 */
+  aspectRatio?: "9:16" | "16:9";
+  /** 画面风格 id；映射为分镜提示词的画风后缀。 */
+  visualStyle?: string;
   allowUnmatched?: boolean;
   /** 剧本或大纲文本；为空时只按主题创作。 */
   story?: string;
