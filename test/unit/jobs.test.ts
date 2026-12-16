@@ -62,3 +62,12 @@ test("任务选项：一镜到底允许 1 个分镜，0 个仍拒绝", async () 
   assert.throws(() => validateOptions({ maxSegments: 0 }, config), /分镜数量/);
   assert.throws(() => validateOptions({ maxSegments: 21 }, config), /分镜数量/);
 });
+
+test("任务选项：自动时长跳过固定秒数校验，不覆盖设置里的目标", async () => {
+  const dir = await makeTempDir();
+  const config = makeTestConfig(dir);
+  assert.doesNotThrow(() => validateOptions({ durationAuto: true, targetDurationSec: 1 }, config));
+  const next = buildJobConfig(config, { durationAuto: true, targetDurationSec: 1 });
+  assert.equal(next.script.targetDurationSec, config.script.targetDurationSec);
+  assert.throws(() => validateOptions({ targetDurationSec: 1 }, config), /目标时长/);
+});

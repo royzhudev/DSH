@@ -32,6 +32,7 @@ import { matchMaterial, materialTagPool } from "./materials/match.js";
 import { CastLibrary, castSummary, resolveCastNames, selectCastAssets } from "./cast/library.js";
 import { buildShotPrompt } from "./cast/prompt.js";
 import { videoStyleSuffix } from "./video-style.js";
+import { withEstimatedDurations } from "./script/duration.js";
 import { isAiVideoEnabled, videoGenChannelOption } from "./config.js";
 import { preflightVideoJob } from "./preflight.js";
 import { burnSegmentSubtitles, renderSegment } from "./render/segment.js";
@@ -122,6 +123,8 @@ export interface RunPipelineOptions {
   dialogue?: boolean;
   /** 创作页选择的画面风格 id；影响每个分镜的画面提示词。 */
   visualStyle?: string;
+  /** 自动时长：脚本按内容自然展开，分镜时长按台词/正常语速估算。 */
+  durationAuto?: boolean;
   /**
    * 把本地角色/道具图转成平台可访问的公网 URL。
    * 用于网页任务自动识别当前公网访问地址（One API Lumi 只接受公网图片）。
@@ -467,6 +470,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       ...(story ? { story } : {}),
       ...(options.dialogue ? { dialogue: true } : {}),
       ...(options.visualStyle ? { visualStyle: options.visualStyle } : {}),
+      ...(options.durationAuto ? { durationAuto: true } : {}),
       ...(cast.length > 0 ? { cast: castPromptInput(cast) } : {}),
     };
     let script;
@@ -507,6 +511,8 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       );
       logger.warn(`脚本去重：丢掉 ${script.droppedSegments} 个重复分镜`);
     }
+    // 自动时长和预览展示都按正常口播语速估算；真正成片仍以 TTS/画面模型返回的时长为准。
+    script = withEstimatedDurations(script, config.tts.rate);
     await writeJsonFile(scriptPath, script);
     logger.info(`脚本已生成：${script.title}（${script.segments.length} 段）`);
     report({
@@ -528,6 +534,10 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     const plans: SegmentPlan[] = [];
     let cursor = 0;
     const totalSegments = script.segments.length;
+    // 自动时长没有固定目标：用脚本台词估算出的总时长作为无 TTS 时的分镜时长兜底。
+    const targetDurationSec = options.durationAuto
+      ? Math.max(5, Math.round(script.estimatedDurationSec ?? config.script.targetDurationSec))
+      : config.script.targetDurationSec;
 
     for (let index = 0; index < totalSegments; index += 1) {
       throwIfAborted(signal);
@@ -544,7 +554,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         }
         const hint =
           segment.durationHintSec ??
-          Math.ceil(config.script.targetDurationSec / Math.max(1, totalSegments));
+          Math.ceil(targetDurationSec / Math.max(1, totalSegments));
         const durationSec = round3(Math.max(config.video.minSegmentSec, Math.min(10, hint)));
         const nativeTts: TtsResult = {
           provider: "silent",

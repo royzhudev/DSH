@@ -80,7 +80,12 @@ export class OfflineScriptProvider implements ScriptProvider {
     });
 
     return {
-      title: truncate(dialogue ? `${topic}｜人物对话版` : `${topic}｜${request.targetDurationSec} 秒看懂`, 60),
+      title: truncate(
+        dialogue
+          ? `${topic}｜人物对话版`
+          : `${topic}｜${request.durationAuto ? "自然时长" : `${request.targetDurationSec} 秒看懂`}`,
+        60,
+      ),
       summary: `围绕「${topic}」的 ${count} 段式${dialogue ? "人物对话" : "短视频"}脚本（离线模板生成）。`,
       segments,
       provider: this.name,

@@ -47,6 +47,7 @@ import { createTtsProvider } from "../tts/index.js";
 import { voicePitchFor, voiceRateFor, voiceStyleFor } from "../tts/voices.js";
 import { isStaleVoiceId, voiceCatalog } from "../tts/voice-catalog.js";
 import { HttpVideoGenProvider, VideoGenPendingError } from "../videogen/http.js";
+import { withEstimatedDurations } from "../script/duration.js";
 import { buildJobConfig, JobManager, type JobRecord } from "./jobs.js";
 import { PublicMediaHost, publicBaseUrlFromRequest, VIDEO_EXTENSIONS } from "./publicMedia.js";
 import QRCode from "qrcode";
@@ -411,6 +412,16 @@ function optionalNumber(body: Record<string, unknown>, key: string, label: strin
   return parsed;
 }
 
+/** 目标时长模式：auto 时按脚本语速估算，不再要求固定秒数。 */
+function optionalDurationMode(body: Record<string, unknown>): "auto" | "fixed" {
+  const mode = body.durationMode;
+  if (mode !== undefined && mode !== null && mode !== "" && mode !== "auto" && mode !== "fixed") {
+    throw new AppError("目标时长模式只支持 auto 或 fixed", { code: "INVALID_OPTIONS", status: 400 });
+  }
+  if (body.targetDurationSec === "auto") return "auto";
+  return mode === "auto" ? "auto" : "fixed";
+}
+
 function optionalBoolean(body: Record<string, unknown>, key: string, label: string): boolean | undefined {
   const value = body[key];
   if (value === undefined || value === null) return undefined;
@@ -452,8 +463,12 @@ function optionalCastIds(body: Record<string, unknown>): string[] | undefined {
 
 function parseJobOptions(body: Record<string, unknown>): JobOptions {
   const options: JobOptions = {};
-  const targetDurationSec = optionalNumber(body, "targetDurationSec", "目标时长");
-  if (targetDurationSec !== undefined) options.targetDurationSec = targetDurationSec;
+  const durationMode = optionalDurationMode(body);
+  if (durationMode === "auto") options.durationAuto = true;
+  else {
+    const targetDurationSec = optionalNumber(body, "targetDurationSec", "目标时长");
+    if (targetDurationSec !== undefined) options.targetDurationSec = targetDurationSec;
+  }
   const maxSegments = optionalNumber(body, "maxSegments", "分镜数量");
   if (maxSegments !== undefined) options.maxSegments = maxSegments;
   if (body.ttsProvider !== undefined && body.ttsProvider !== null) {
@@ -834,7 +849,7 @@ function apiIndex(config: AppConfig): Record<string, unknown> {
       deleteUser: "DELETE /api/users/:id（管理员）",
       changeOwnPassword: "POST /api/me/password {currentPassword, password}",
       createVideo:
-        "POST /api/videos {topic, story?, castIds?, targetDurationSec?, maxSegments?, voice?, videoModel?, aspectRatio?: \"9:16\"|\"16:9\", visualStyle?, ...}",
+        "POST /api/videos {topic, story?, castIds?, targetDurationSec?, durationMode?: \"auto\"|\"fixed\", maxSegments?, voice?, videoModel?, aspectRatio?: \"9:16\"|\"16:9\", visualStyle?, ...}",
       uploadBgm: "POST /api/bgm (multipart file，mp3/wav/m4a/aac/ogg)",
       jobBgm: "POST/DELETE /api/videos/:id/bgm {bgmId, volume?, name?}",
       listVideos: "GET /api/videos",
@@ -842,7 +857,7 @@ function apiIndex(config: AppConfig): Record<string, unknown> {
       videoFile: "GET /api/videos/:id/video",
       videoPoster: "GET /api/videos/:id/poster",
       subtitles: "GET /api/videos/:id/subtitles",
-      generateScript: "POST /api/scripts/generate {topic, story?, castIds?, visualStyle?}",
+      generateScript: "POST /api/scripts/generate {topic, story?, castIds?, visualStyle?, durationMode?: \"auto\"|\"fixed\"}",
       listCast: "GET /api/cast",
       createCast: "POST /api/cast (multipart: kind, name, description?, file?)",
       updateCast: "PATCH /api/cast/:id {name?, description?, kind?}",
@@ -1635,7 +1650,9 @@ async function handleGenerateScript(
   const body = await readJsonBody(req);
   const topic = requireTopic(body.topic);
   const config = structuredClone(ctx.config);
-  const targetDurationSec = optionalNumber(body, "targetDurationSec", "目标时长");
+  const durationMode = optionalDurationMode(body);
+  const targetDurationSec =
+    durationMode === "auto" ? undefined : optionalNumber(body, "targetDurationSec", "目标时长");
   const maxSegments = optionalNumber(body, "maxSegments", "分镜数量");
   if (targetDurationSec !== undefined) config.script.targetDurationSec = targetDurationSec;
   if (maxSegments !== undefined) config.script.maxSegments = maxSegments;
@@ -1654,7 +1671,7 @@ async function handleGenerateScript(
       status: 400,
     });
   }
-  if (config.script.targetDurationSec < 5 || config.script.targetDurationSec > 600) {
+  if (durationMode !== "auto" && (config.script.targetDurationSec < 5 || config.script.targetDurationSec > 600)) {
     throw new AppError("目标时长必须在 5 到 600 秒之间", { code: "INVALID_OPTIONS", status: 400 });
   }
   if (config.script.maxSegments < 1 || config.script.maxSegments > 20) {
@@ -1672,11 +1689,12 @@ async function handleGenerateScript(
   await preflightScript({ config, topic, story, castAssets: selectedCast });
   const materials = await ctx.library.list();
   const provider = createScriptProvider(config, ctx.logger);
-  const script = await provider.generate(
+  const generated = await provider.generate(
     {
       topic,
       targetDurationSec: config.script.targetDurationSec,
       maxSegments: config.script.maxSegments,
+      ...(durationMode === "auto" ? { durationAuto: true } : {}),
       availableTags: materialTagPool(materials),
       ...(story ? { story } : {}),
       ...(body.dialogue === true ? { dialogue: true } : {}),
@@ -1689,17 +1707,21 @@ async function handleGenerateScript(
     },
     AbortSignal.timeout(Math.min(config.script.timeoutMs, 120_000)),
   );
+  const script = withEstimatedDurations(generated, config.tts.rate);
+  const estimatedDurationSec = script.estimatedDurationSec ?? config.script.targetDurationSec;
   sendJson(res, 200, {
     script,
     provider: script.provider,
-    targetDurationSec: config.script.targetDurationSec,
+    durationMode,
+    targetDurationSec: durationMode === "auto" ? estimatedDurationSec : config.script.targetDurationSec,
+    estimatedDurationSec,
     maxSegments: config.script.maxSegments,
     availableTags: materialTagPool(materials),
     cast: selectedCast.map(castView),
     review: reviewCreation({
       topic,
       story,
-      targetDurationSec: config.script.targetDurationSec,
+      targetDurationSec: estimatedDurationSec,
       segments: script.segments,
       cast: selectedCast.map(({ name, kind, imageFile }) => ({ name, kind, ...(imageFile ? { imageFile } : {}) })),
     }),

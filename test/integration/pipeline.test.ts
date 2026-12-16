@@ -602,6 +602,50 @@ test(
 );
 
 test(
+  "自动时长：脚本模型不收到固定目标，成片分镜带正常语速估算",
+  { timeout: 180_000 },
+  async () => {
+    const dir = await makeTempDir();
+    const config = makeTestConfig(dir, { tts: { provider: "silent" } });
+    let request: { durationAuto?: boolean; targetDurationSec?: number } | undefined;
+    const scriptProvider = {
+      name: "fake",
+      async generate(input: { durationAuto?: boolean; targetDurationSec?: number }) {
+        request = input;
+        return {
+          title: "自动时长测试",
+          summary: "",
+          provider: "fake",
+          segments: [
+            { id: 1, narration: "第一镜按正常语速自然展开。", keywords: ["测试"] },
+            { id: 2, narration: "第二镜继续推进，不为了凑时长重复。", keywords: ["测试"] },
+          ],
+        };
+      },
+    };
+    try {
+      const result = await runPipeline({
+        topic: "自动时长测试",
+        config,
+        logger: silentLogger,
+        scriptProvider,
+        durationAuto: true,
+      });
+      assert.equal(request?.durationAuto, true);
+      assert.ok(result.script.estimatedDurationSec && result.script.estimatedDurationSec > 0);
+      assert.ok(
+        result.script.segments.every((segment) => (segment.estimatedDurationSec ?? 0) > 0),
+        "每个分镜都应有预计时长",
+      );
+      assert.equal(result.segments.length, 2);
+      assert.ok(result.durationSec > 0);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "关闭配音：不调用 TTS，成片保留画面模型生成的同期声",
   { timeout: 180_000 },
   async () => {

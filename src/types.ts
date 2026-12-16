@@ -40,6 +40,8 @@ export interface ScriptSegment {
   narration: string;
   keywords: string[];
   durationHintSec?: number;
+  /** 按正常口播语速估算的时长（秒）；仅用于创作页展示，实际以 TTS/画面模型为准。 */
+  estimatedDurationSec?: number;
   /** 场景（地点/时间/光线），同一场景的多个镜头保持一致。 */
   scene?: string;
   /** 镜头描述：景别、人物动作、构图，用于生成画面提示词。 */
@@ -60,6 +62,8 @@ export interface Script {
   mode?: "dialogue" | "narration";
   /** 脚本里被判定为重复而丢掉的分镜数量（台词/旁白相同）。 */
   droppedSegments?: number;
+  /** 按正常口播语速估算的全片总时长（秒）。 */
+  estimatedDurationSec?: number;
 }
 
 export type MaterialType = "video" | "image";
@@ -471,6 +475,8 @@ export interface AppConfig {
 /** 单次任务可覆盖的创作参数，不影响全局设置。 */
 export interface JobOptions {
   targetDurationSec?: number;
+  /** 自动时长：不预设总时长，按脚本台词与正常语速自然生成。 */
+  durationAuto?: boolean;
   maxSegments?: number;
   ttsProvider?: TtsProviderName;
   voice?: string;
@@ -496,6 +502,8 @@ export interface JobOptions {
 export interface ScriptRequest {
   topic: string;
   targetDurationSec: number;
+  /** 自动时长：不要求模型凑到固定总时长，按内容自然展开。 */
+  durationAuto?: boolean;
   maxSegments: number;
   availableTags: string[];
   /** 用户提供的剧本/大纲，生成分镜时必须遵循。 */
