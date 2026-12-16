@@ -90,16 +90,21 @@ function buildUserPrompt(request: ScriptRequest): string {
   const speech = dialogue
     ? "2. 这是人物对话短剧：每个分镜写 2 到 4 句台词，用 lines 按说话顺序输出（speaker 用角色名）；台词要口语化、有冲突和反转，每句不超过 30 个汉字；不要写第三人称旁白，不要用“他说”“她问”这类转述。"
     : "2. 每个分镜的口播文案 20 到 60 个汉字，口语化、有节奏，开头 2 秒内抓住注意力，结尾有总结或互动引导。";
-  return `请围绕主题「${request.topic}」写一条竖屏短剧脚本。${styleSection(request)}${storySection(request)}${castSection(request)}
-
-硬性要求：
-${
-    request.maxSegments <= 1
+  const durationRule = request.durationAuto
+    ? request.maxSegments <= 1
+      ? "1. 不预设总时长：按内容和正常口播语速自然展开，只写 1 个分镜（一镜到底），不要为了凑时长重复或拖沓。"
+      : request.maxSegments === 2
+        ? "1. 不预设总时长：按内容和正常口播语速自然展开，拆成 2 个分镜，不要为了凑时长重复或拖沓。"
+        : `1. 不预设总时长：按内容和正常口播语速自然展开，拆成 3 到 ${request.maxSegments} 个分镜，不要为了凑时长重复或拖沓。`
+    : request.maxSegments <= 1
       ? `1. 目标总时长约 ${request.targetDurationSec} 秒，只写 1 个分镜：一镜到底，全程不切镜，画面在同一个场景里连续推进。`
       : request.maxSegments === 2
         ? `1. 目标总时长约 ${request.targetDurationSec} 秒，拆成 2 个分镜。`
-        : `1. 目标总时长约 ${request.targetDurationSec} 秒，拆成 3 到 ${request.maxSegments} 个分镜。`
-  }
+        : `1. 目标总时长约 ${request.targetDurationSec} 秒，拆成 3 到 ${request.maxSegments} 个分镜。`;
+  return `请围绕主题「${request.topic}」写一条竖屏短剧脚本。${styleSection(request)}${storySection(request)}${castSection(request)}
+
+硬性要求：
+${durationRule}
 ${speech}
 3. 每个分镜给出 2 到 4 个画面检索关键词，优先从以下素材标签中选择：${tags}
 4. 每个分镜补全 scene（场景：地点/时间/光线）和 shot（镜头：景别、人物动作、构图），用于画面生成。

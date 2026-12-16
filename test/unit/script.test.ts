@@ -279,6 +279,44 @@ test("脚本提示词：创作页选择的画面风格会约束所有分镜", as
   assert.match(userPrompt, /不要在场景里写与画风冲突/);
 });
 
+test("脚本提示词：自动时长不要求模型凑固定总时长", async () => {
+  const settings: ScriptSettings = {
+    ...DEFAULT_CONFIG.script,
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://example.test/v1",
+  };
+  let userPrompt = "";
+  const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as {
+      messages?: Array<{ role?: string; content?: string }>;
+    };
+    userPrompt = body.messages?.find((message) => message.role === "user")?.content ?? "";
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content:
+                '{"title":"自然时长","segments":[{"narration":"第一段。","keywords":["测试"]},{"narration":"第二段。","keywords":["测试"]}]}',
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+  const provider = new OpenAiScriptProvider({
+    config: settings,
+    logger: silentLogger,
+    fetchImpl: fakeFetch,
+  });
+  await provider.generate({ ...BASE_REQUEST, durationAuto: true });
+  assert.match(userPrompt, /不预设总时长/);
+  assert.match(userPrompt, /正常口播语速/);
+  assert.doesNotMatch(userPrompt, /目标总时长约 30 秒/);
+});
+
 test("normalizeScript 丢掉内容完全相同的分镜，避免同一个镜头反复播放", () => {
   const script = normalizeScript(
     {

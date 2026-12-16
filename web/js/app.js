@@ -839,7 +839,8 @@ function renderPreview(data) {
       <input class="input script-edit-input" data-preview="title" value="${attr(script.title)}" maxlength="80" aria-label="脚本标题" />
       <textarea class="input script-edit-area" data-preview="summary" rows="2" maxlength="300" aria-label="脚本摘要">${esc(script.summary)}</textarea>
       <div class="script-meta">
-        <span class="pill pill-soft">目标 ${esc(data.targetDurationSec)} 秒</span>
+        <span class="pill pill-soft">${data.durationMode === "auto" ? "自动时长" : `目标 ${esc(data.targetDurationSec)} 秒`}</span>
+        ${Number(data.estimatedDurationSec) > 0 ? `<span class="pill pill-brand" id="preview-total-duration">预计 ${formatDuration(Number(data.estimatedDurationSec))}</span>` : ""}
         <span class="pill pill-soft">${esc(script.segments.length)} 个分镜</span>
         ${(data.cast ?? []).length ? `<span class="pill pill-soft">${esc(data.cast.length)} 个角色/道具</span>` : ""}
         <span class="pill pill-brand">可直接修改</span>
@@ -873,6 +874,11 @@ function renderPreview(data) {
                 : ""
             }
           </div>
+          ${
+            Number(segment.estimatedDurationSec) > 0
+              ? `<span class="seg-duration" data-seg-duration="${index}" title="按正常口播语速估算，实际配音以成片为准">约 ${formatDuration(Number(segment.estimatedDurationSec))}</span>`
+              : ""
+          }
         </div>`,
       )
       .join("")}
@@ -889,6 +895,25 @@ function setPreviewStale(stale) {
   if (note) note.hidden = !stale;
   const button = document.getElementById("create-btn");
   if (button && !button.dataset.busy) button.disabled = stale;
+}
+
+/** 主题、目标时长或画面风格变了，脚本预览就不再对应当前设置。 */
+function syncPreviewStale() {
+  const preview = state.scriptPreview;
+  if (!preview) {
+    setPreviewStale(false);
+    return;
+  }
+  const values = readCreateForm();
+  const mode = values.durationAuto ? "auto" : "fixed";
+  const sameDuration =
+    (preview.durationMode ?? "fixed") === mode &&
+    (mode === "auto" || Number(preview.targetDurationSec) === Number(values.targetDurationSec));
+  setPreviewStale(
+    preview.topic !== values.topic ||
+      !sameDuration ||
+      (preview.visualStyle ?? "live-action") !== values.visualStyle,
+  );
 }
 
 function updatePreviewFromInput(input) {
@@ -918,6 +943,35 @@ function updatePreviewFromInput(input) {
     }
   }
   preview.edited = true;
+  refreshPreviewDurations();
+}
+
+const NORMAL_SPEECH_CHARS_PER_SEC = 4.2;
+
+/** 和 src/script/duration.ts 保持同一套正常语速估算，编辑台词后即时刷新。 */
+function estimatePreviewSegmentDuration(segment) {
+  const text = (segment.lines?.length ? segment.lines.map((line) => line.text).join(" ") : segment.narration) ?? "";
+  const chars = text.replace(/[\s，。！？、；：,.!?;:"'“”‘’（）()【】《》〈〉…—~\-]/g, "").length;
+  const sentences = (text.match(/[。！？!?；;]/g) ?? []).length;
+  const pauses = Math.min(3, Math.max(0, sentences - 1) * 0.18) + 0.2;
+  const turns = segment.lines?.length ? Math.max(0, segment.lines.length - 1) : 0;
+  return Math.round((Math.max(1.5, chars / NORMAL_SPEECH_CHARS_PER_SEC + pauses) + turns * 0.14) * 10) / 10;
+}
+
+function refreshPreviewDurations() {
+  const preview = state.scriptPreview;
+  if (!preview?.script?.segments) return;
+  let total = 0;
+  preview.script.segments.forEach((segment, index) => {
+    const duration = estimatePreviewSegmentDuration(segment);
+    segment.estimatedDurationSec = duration;
+    total += duration;
+    const badge = document.querySelector(`[data-seg-duration="${index}"]`);
+    if (badge) badge.textContent = `约 ${formatDuration(duration)}`;
+  });
+  preview.script.estimatedDurationSec = Math.round(total * 10) / 10;
+  const totalPill = document.getElementById("preview-total-duration");
+  if (totalPill) totalPill.textContent = `预计 ${formatDuration(preview.script.estimatedDurationSec)}`;
 }
 
 function castPickerHtml(cast, denied = false) {
@@ -1079,6 +1133,7 @@ async function renderCreate() {
             <div class="field">
               <span class="field-label">目标时长</span>
               <div class="segmented" id="duration">
+                <button type="button" data-value="auto" title="按正常口播语速，根据脚本内容自动估算">自动</button>
                 ${durations
                   .map(
                     (value) =>
@@ -1156,7 +1211,7 @@ async function renderCreate() {
           </div>
           <span class="pill pill-soft" id="preview-provider">待生成</span>
         </div>
-        <div class="hint preview-stale" id="preview-stale" hidden>主题已修改，右侧脚本对应的是旧主题。请重新生成脚本预览，或把主题改回去再生成视频。</div>
+        <div class="hint preview-stale" id="preview-stale" hidden>主题、目标时长或画面风格已修改，右侧脚本对应的是旧设置。请重新生成脚本预览，或把设置改回去再生成视频。</div>
         <div class="card-body" id="preview-body">${state.scriptPreview ? "" : previewEmpty()}</div>
       </aside>
     </div>`;
@@ -1167,7 +1222,7 @@ async function renderCreate() {
   const topicCount = document.getElementById("topic-count");
   topicInput.addEventListener("input", () => {
     state.createTopic = topicInput.value;
-    setPreviewStale(Boolean(state.scriptPreview) && state.scriptPreview.topic !== topicInput.value.trim());
+    syncPreviewStale();
     topicCount.textContent = `${topicInput.value.length} / 200`;
   });
 
@@ -1188,11 +1243,16 @@ async function renderCreate() {
     if (hint) hint.textContent = model?.hint ?? "使用设置里当前的画面模型";
   });
 
+  document.getElementById("create-visual-style")?.addEventListener("change", () => {
+    syncPreviewStale();
+  });
+
   document.getElementById("topic-chips").addEventListener("click", (event) => {
     const chip = event.target.closest("[data-topic]");
     if (!chip) return;
     topicInput.value = chip.dataset.topic;
     state.createTopic = topicInput.value;
+    syncPreviewStale();
     topicCount.textContent = `${topicInput.value.length} / 200`;
     topicInput.focus();
   });
@@ -1221,6 +1281,7 @@ async function renderCreate() {
     if (!button) return;
     for (const item of document.querySelectorAll("#duration button")) item.classList.remove("active");
     button.classList.add("active");
+    syncPreviewStale();
   });
 
   document.getElementById("preview-btn").addEventListener("click", () => {
@@ -1238,7 +1299,8 @@ function readCreateForm() {
     topic: document.getElementById("topic")?.value.trim() ?? "",
     story: document.getElementById("story")?.value.trim() ?? "",
     castIds: state.castDenied ? undefined : (state.castIds ?? []),
-    targetDurationSec: Number(activeDuration?.dataset.value ?? 15),
+    durationAuto: activeDuration?.dataset.value === "auto",
+    targetDurationSec: activeDuration?.dataset.value === "auto" ? undefined : Number(activeDuration?.dataset.value ?? 15),
     maxSegments: Number(document.getElementById("segments")?.value ?? 6),
     voice,
     subtitlesEnabled: Boolean(document.getElementById("subtitles")?.checked),
@@ -1267,13 +1329,19 @@ async function previewScript() {
         topic: values.topic,
         story: values.story || undefined,
         castIds: values.castIds,
-        targetDurationSec: values.targetDurationSec,
+        ...(values.durationAuto ? { durationMode: "auto" } : { targetDurationSec: values.targetDurationSec }),
         maxSegments: values.maxSegments,
         visualStyle: values.visualStyle,
         ...(values.dialogue ? { dialogue: true } : {}),
       },
     });
-    state.scriptPreview = { ...data, topic: values.topic, edited: false };
+    state.scriptPreview = {
+      ...data,
+      topic: values.topic,
+      durationMode: values.durationAuto ? "auto" : "fixed",
+      visualStyle: values.visualStyle,
+      edited: false,
+    };
     setPreviewStale(false);
     renderPreview(state.scriptPreview);
   } catch (error) {
@@ -1287,7 +1355,7 @@ async function previewScript() {
 async function createVideo() {
   const values = readCreateForm();
   if (state.previewStale) {
-    toast("主题已修改，请重新生成脚本预览后再开始生成", "error");
+    toast("主题、目标时长或画面风格已修改，请重新生成脚本预览后再开始生成", "error");
     return;
   }
   if (!values.topic) {
@@ -1298,7 +1366,7 @@ async function createVideo() {
   const settings = await ensureSettings();
   const body = {
     topic: values.topic,
-    targetDurationSec: values.targetDurationSec,
+    ...(values.durationAuto ? { durationMode: "auto" } : { targetDurationSec: values.targetDurationSec }),
     maxSegments: values.maxSegments,
     subtitlesEnabled: values.subtitlesEnabled,
     videoGenEnabled: values.videoGenEnabled,
@@ -1564,7 +1632,7 @@ function scriptSectionHtml(job) {
   return `<section class="card mt-24">
     <div class="card-head">
       <div><div class="card-title">分镜脚本</div><div class="card-sub">${esc(job.script?.title ?? job.topic)}</div></div>
-      <span class="pill pill-soft">${job.segments.length} 段</span>
+      <span class="pill pill-soft">${job.segments.length} 段${job.durationSec ? ` · ${formatDuration(job.durationSec)}` : ""}</span>
     </div>
     <div class="card-body">
       ${

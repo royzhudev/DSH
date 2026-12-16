@@ -137,7 +137,7 @@ export interface SerializedJob {
 
 
 export function validateOptions(options: JobOptions, config: AppConfig): void {
-  if (options.targetDurationSec !== undefined) {
+  if (!options.durationAuto && options.targetDurationSec !== undefined) {
     if (
       !Number.isFinite(options.targetDurationSec) ||
       options.targetDurationSec < 5 ||
@@ -219,7 +219,7 @@ export function validateOptions(options: JobOptions, config: AppConfig): void {
 /** 把单次任务选项应用到配置副本，不修改全局配置。 */
 export function buildJobConfig(config: AppConfig, options: JobOptions): AppConfig {
   const next = structuredClone(config);
-  if (options.targetDurationSec !== undefined) {
+  if (!options.durationAuto && options.targetDurationSec !== undefined) {
     next.script.targetDurationSec = Math.round(options.targetDurationSec);
   }
   if (options.maxSegments !== undefined) {
@@ -980,6 +980,7 @@ export class JobManager {
             castIds: record.options.castIds,
             dialogue: record.options.dialogue,
             visualStyle: record.options.visualStyle,
+            durationAuto: record.options.durationAuto,
             script: record.options.script,
             publicMediaUrl:
               record.publicBaseUrl && this.publicMedia

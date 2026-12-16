@@ -528,17 +528,25 @@ test(
 
     const previewResponse = await jsonRequest(request, `${app.url}/api/scripts/generate`, {
       topic: "城市夜景",
-      targetDurationSec: 10,
       maxSegments: 2,
       visualStyle: "2d-anime",
+      durationMode: "auto",
     });
     assert.equal(previewResponse.status, 200);
     const preview = (await previewResponse.json()) as {
-      script: { segments: Array<{ narration: string; keywords: string[] }> };
+      script: {
+        segments: Array<{ narration: string; keywords: string[]; estimatedDurationSec?: number }>;
+        estimatedDurationSec?: number;
+      };
       provider: string;
+      durationMode: string;
+      estimatedDurationSec: number;
       review: { score: number; items: Array<{ id: string; level: string; title: string }> };
     };
     assert.equal(preview.provider, "offline");
+    assert.equal(preview.durationMode, "auto");
+    assert.ok(preview.estimatedDurationSec > 0);
+    assert.ok(preview.script.segments.every((segment) => (segment.estimatedDurationSec ?? 0) > 0));
     assert.equal(preview.script.segments.length, 2);
     // 创作品控随预览一起返回，页面不用再请求一次
     assert.equal(typeof preview.review.score, "number");
