@@ -30,10 +30,13 @@ test("网页渲染：素材库和发布页不混入其他页面的事件绑定",
   assert.match(publish, /connect-douyin/);
 });
 
-test("创作页分镜数量包含 7–10 个分镜选项", async () => {
+test("创作页分镜数量包含 7–10 个分镜选项和自动", async () => {
   const source = await fs.readFile(path.join(process.cwd(), "web/js/app.js"), "utf8");
   const create = functionBody(source, "renderCreate");
   assert.match(create, /\[1, 3, 4, 5, 6, 7, 8, 9, 10, Number\(settings\.script\.maxSegments\) \|\| 6\]/);
+  assert.match(create, /<option value="auto">自动（按剧情决定，最多 \$\{AUTO_SEGMENTS_MAX\} 个）<\/option>/);
+  assert.match(source, /segmentsAuto: document\.getElementById\("segments"\)\?\.value === "auto"/);
+  assert.match(source, /segmentsMode: "auto"/);
 });
 
 test("创作页目标时长：15 秒默认选中，包含自动和 5/90/120 秒", async () => {

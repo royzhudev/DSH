@@ -531,6 +531,7 @@ test(
       maxSegments: 2,
       visualStyle: "2d-anime",
       durationMode: "auto",
+      segmentsMode: "auto",
     });
     assert.equal(previewResponse.status, 200);
     const preview = (await previewResponse.json()) as {
@@ -540,14 +541,18 @@ test(
       };
       provider: string;
       durationMode: string;
+      segmentsMode: string;
+      maxSegments: number;
       estimatedDurationSec: number;
       review: { score: number; items: Array<{ id: string; level: string; title: string }> };
     };
     assert.equal(preview.provider, "offline");
     assert.equal(preview.durationMode, "auto");
+    assert.equal(preview.segmentsMode, "auto");
+    assert.equal(preview.maxSegments, 10);
     assert.ok(preview.estimatedDurationSec > 0);
     assert.ok(preview.script.segments.every((segment) => (segment.estimatedDurationSec ?? 0) > 0));
-    assert.equal(preview.script.segments.length, 2);
+    assert.ok(preview.script.segments.length >= 2 && preview.script.segments.length <= 10);
     // 创作品控随预览一起返回，页面不用再请求一次
     assert.equal(typeof preview.review.score, "number");
     assert.deepEqual(

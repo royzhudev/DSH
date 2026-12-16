@@ -602,15 +602,15 @@ test(
 );
 
 test(
-  "自动时长：脚本模型不收到固定目标，成片分镜带正常语速估算",
+  "自动时长与自动分镜：脚本模型不收到固定目标或固定镜头数",
   { timeout: 180_000 },
   async () => {
     const dir = await makeTempDir();
     const config = makeTestConfig(dir, { tts: { provider: "silent" } });
-    let request: { durationAuto?: boolean; targetDurationSec?: number } | undefined;
+    let request: { durationAuto?: boolean; segmentsAuto?: boolean; targetDurationSec?: number } | undefined;
     const scriptProvider = {
       name: "fake",
-      async generate(input: { durationAuto?: boolean; targetDurationSec?: number }) {
+      async generate(input: { durationAuto?: boolean; segmentsAuto?: boolean; targetDurationSec?: number }) {
         request = input;
         return {
           title: "自动时长测试",
@@ -630,8 +630,10 @@ test(
         logger: silentLogger,
         scriptProvider,
         durationAuto: true,
+        segmentsAuto: true,
       });
       assert.equal(request?.durationAuto, true);
+      assert.equal(request?.segmentsAuto, true);
       assert.ok(result.script.estimatedDurationSec && result.script.estimatedDurationSec > 0);
       assert.ok(
         result.script.segments.every((segment) => (segment.estimatedDurationSec ?? 0) > 0),

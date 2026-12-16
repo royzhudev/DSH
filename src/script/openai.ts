@@ -88,32 +88,38 @@ function buildUserPrompt(request: ScriptRequest): string {
   ]
 }`;
   const speech = dialogue
-    ? "2. 这是人物对话短剧：每个分镜写 2 到 4 句台词，用 lines 按说话顺序输出（speaker 用角色名）；台词要口语化、有冲突和反转，每句不超过 30 个汉字；不要写第三人称旁白，不要用“他说”“她问”这类转述。"
-    : "2. 每个分镜的口播文案 20 到 60 个汉字，口语化、有节奏，开头 2 秒内抓住注意力，结尾有总结或互动引导。";
+    ? "这是人物对话短剧：每个分镜写 2 到 4 句台词，用 lines 按说话顺序输出（speaker 用角色名）；台词要口语化、有冲突和反转，每句不超过 30 个汉字；不要写第三人称旁白，不要用“他说”“她问”这类转述。"
+    : "每个分镜的口播文案 20 到 60 个汉字，口语化、有节奏，开头 2 秒内抓住注意力，结尾有总结或互动引导。";
   const durationRule = request.durationAuto
+    ? "1. 不预设总时长：按内容和正常口播语速自然展开，不要为了凑时长重复、拖沓或硬加内容。"
+    : `1. 目标总时长约 ${request.targetDurationSec} 秒。`;
+  const segmentRule = request.segmentsAuto
     ? request.maxSegments <= 1
-      ? "1. 不预设总时长：按内容和正常口播语速自然展开，只写 1 个分镜（一镜到底），不要为了凑时长重复或拖沓。"
-      : request.maxSegments === 2
-        ? "1. 不预设总时长：按内容和正常口播语速自然展开，拆成 2 个分镜，不要为了凑时长重复或拖沓。"
-        : `1. 不预设总时长：按内容和正常口播语速自然展开，拆成 3 到 ${request.maxSegments} 个分镜，不要为了凑时长重复或拖沓。`
+      ? "2. 分镜数量固定 1 个：一镜到底，全程不切镜，画面在同一个场景里连续推进。"
+      : request.maxSegments <= 2
+        ? "2. 分镜数量按剧情自然决定：通常 1 到 2 个，最多不超过 2 个；剧情适合一镜到底时不要硬拆。"
+        : request.maxSegments <= 8
+          ? `2. 分镜数量按剧情自然决定：根据场景变化、动作和情绪转折拆镜，通常 3 到 ${request.maxSegments} 个；剧情确实适合一镜到底时可以只写 1 个，但最多不超过 ${request.maxSegments} 个。不要为凑数拆镜头，也不要把多个关键转折压进一个镜头。`
+          : `2. 分镜数量按剧情自然决定：根据场景变化、动作和情绪转折拆镜，通常 3 到 8 个；剧情确实适合一镜到底时可以只写 1 个，只有内容确实需要时才增加，最多不超过 ${request.maxSegments} 个。不要为凑数拆镜头，也不要把多个关键转折压进一个镜头。`
     : request.maxSegments <= 1
-      ? `1. 目标总时长约 ${request.targetDurationSec} 秒，只写 1 个分镜：一镜到底，全程不切镜，画面在同一个场景里连续推进。`
+      ? "2. 只写 1 个分镜：一镜到底，全程不切镜，画面在同一个场景里连续推进。"
       : request.maxSegments === 2
-        ? `1. 目标总时长约 ${request.targetDurationSec} 秒，拆成 2 个分镜。`
-        : `1. 目标总时长约 ${request.targetDurationSec} 秒，拆成 3 到 ${request.maxSegments} 个分镜。`;
+        ? "2. 拆成 2 个分镜。"
+        : `2. 拆成 3 到 ${request.maxSegments} 个分镜。`;
   return `请围绕主题「${request.topic}」写一条竖屏短剧脚本。${styleSection(request)}${storySection(request)}${castSection(request)}
 
 硬性要求：
 ${durationRule}
-${speech}
-3. 每个分镜给出 2 到 4 个画面检索关键词，优先从以下素材标签中选择：${tags}
-4. 每个分镜补全 scene（场景：地点/时间/光线）和 shot（镜头：景别、人物动作、构图），用于画面生成。
+${segmentRule}
+3. ${speech}
+4. 每个分镜给出 2 到 4 个画面检索关键词，优先从以下素材标签中选择：${tags}
+5. 每个分镜补全 scene（场景：地点/时间/光线）和 shot（镜头：景别、人物动作、构图），用于画面生成。
 ${
     request.maxSegments <= 1
-      ? "5. 一镜到底：画面只用一个连续镜头，不切换机位或场景；用人物动作、走位和光线变化推进剧情。"
-      : "5. 每个分镜必须推进剧情：不要重复前面分镜的台词、场景或镜头描述，相邻分镜的景别/机位要有变化，避免成片看起来是同一个镜头反复播放。"
+      ? "6. 一镜到底：画面只用一个连续镜头，不切换机位或场景；用人物动作、走位和光线变化推进剧情。"
+      : "6. 每个分镜必须推进剧情：不要重复前面分镜的台词、场景或镜头描述，相邻分镜的景别/机位要有变化，避免成片看起来是同一个镜头反复播放。"
   }
-6. 不要出现 Markdown、序号、括号说明、表情符号或英文标签。
+7. 不要出现 Markdown、序号、括号说明、表情符号或英文标签。
 ${format}`;
 }
 export interface OpenAiScriptOptions {
