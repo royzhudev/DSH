@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { startServer } from "../../src/server/server.js";
 import { AIRONGCE_SCRIPT_BASE_URL, AIRONGCE_SCRIPT_DEFAULT_MODEL } from "../../src/config.js";
-import { generateSilentAudio } from "../../src/media/ffmpeg.js";
+import { generateSilentAudio, runFfmpeg } from "../../src/media/ffmpeg.js";
 import { silentLogger } from "../../src/logger.js";
 import {
   generateTestClip,
@@ -216,6 +216,11 @@ test(
     assert.match(scriptText, /videogen-public-base-url/);
     assert.match(scriptText, /data-test="douyin"/);
     assert.match(scriptText, /segment-edit-dialog/);
+    assert.match(scriptText, /bgm-card/);
+    assert.match(scriptText, /id="bgm-file"/);
+    assert.match(scriptText, /id="bgm-apply"/);
+    assert.match(scriptText, /id="segment-edit-shot-prompt"/);
+    assert.match(scriptText, /id="segment-edit-shot"/);
     assert.match(scriptText, /imagegen-model-fetch/);
     assert.match(scriptText, /imagegen-model/);
     assert.match(scriptText, /imagegen-model-hint/);
@@ -496,6 +501,23 @@ test(
     const imageMaterial = (await imageUpload.json()) as { material: { tags: string[] } };
     assert.equal(imageMaterial.material.tags.includes("城市夜景"), true);
     assert.equal(imageMaterial.material.tags.some((tag) => tag.includes("å")), false);
+
+    const bgmPath = path.join(dir, "source", "bgm.mp3");
+    await runFfmpeg([
+      "-y", "-hide_banner", "-loglevel", "error",
+      "-f", "lavfi", "-i", "sine=frequency=660:duration=1",
+      "-c:a", "libmp3lame", bgmPath,
+    ]);
+    const bgmForm = new FormData();
+    bgmForm.append("file", new Blob([await fs.readFile(bgmPath)], { type: "audio/mpeg" }), "片头音乐.mp3");
+    const bgmUpload = await request(`${app.url}/api/bgm`, { method: "POST", body: bgmForm });
+    assert.equal(bgmUpload.status, 201, await bgmUpload.clone().text());
+    const uploadedBgm = (await bgmUpload.json()) as { bgm: { id: string; name: string; url: string } };
+    assert.match(uploadedBgm.bgm.id, /^[0-9a-f-]+\.mp3$/);
+    assert.equal(uploadedBgm.bgm.name, "片头音乐.mp3");
+    const bgmFile = await request(`${app.url}${uploadedBgm.bgm.url}`);
+    assert.equal(bgmFile.status, 200);
+    assert.equal(bgmFile.headers.get("content-type"), "audio/mpeg");
 
     const fileResponse = await request(`${app.url}${uploaded.material.url}`, {
       headers: { range: "bytes=0-99" },

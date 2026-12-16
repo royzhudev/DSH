@@ -793,6 +793,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           ...(useTts ? {} : { nativeAudio: true }),
           styleSuffix,
         });
+        plan.shotPrompt = shotPrompt;
         logger.info(
           `分镜 ${index + 1}/${plans.length} 画面提示词：${shotPrompt.split("\n")[1] ?? shotPrompt.slice(0, 40)}`,
         );
@@ -1101,6 +1102,8 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       subtitleCues: plan.cues.length,
       source: plan.generated ? "generated" : plan.material ? "material" : "background",
       ...(plan.imageToVideo ? { imageToVideo: true } : {}),
+      ...(plan.shotPrompt ? { shotPrompt: plan.shotPrompt } : {}),
+      ...(plan.cues.length > 0 ? { cues: plan.cues } : {}),
       generated: plan.generated
         ? { provider: plan.generated.provider, model: plan.generated.model }
         : undefined,

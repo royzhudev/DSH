@@ -11,7 +11,9 @@ import type {
   PipelineResult,
   Script,
   SegmentResult,
+  BgmInfo,
   TtsProviderName,
+  VideoGenProvider,
   VideoInfo,
 } from "../types.js";
 import type { Logger } from "../logger.js";
@@ -21,7 +23,11 @@ import { SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../con
 import { isVideoStyleId } from "../video-style.js";
 import { STORY_MAX_LENGTH } from "../preflight.js";
 import { concatSegments } from "../render/concat.js";
-import { extractPoster } from "../media/ffmpeg.js";
+import { extractPoster, generateSilentAudio, runFfmpeg } from "../media/ffmpeg.js";
+import { renderSegment } from "../render/segment.js";
+import { createVideoGenProvider } from "../videogen/index.js";
+import { mixBackgroundMusic } from "../media/audio.js";
+import { bgmFilePath, isBgmId } from "../bgm.js";
 import type { PublicMediaHost } from "./publicMedia.js";
 import { DashScopeVideoEditProvider } from "../videoedit/dashscope.js";
 import type { VideoEditRequest, VideoEditResult } from "../videoedit/dashscope.js";
@@ -40,6 +46,8 @@ export interface JobManagerOptions {
   configFor?: (userId: string) => AppConfig | undefined;
   /** 服务启动时先迁移旧数据再恢复任务，构造后由调用方触发 restorePersisted。 */
   skipRestore?: boolean;
+  /** 测试或自定义部署可注入画面生成器，用于非百炼渠道的分镜重绘。 */
+  videoGenFactory?: (config: AppConfig, logger: Logger) => VideoGenProvider | null;
 }
 
 export type VideoEditProviderFactory = (
@@ -51,6 +59,9 @@ export interface VideoEditState {
   status: "running" | "succeeded" | "failed";
   segmentIndex: number;
   prompt: string;
+  /** 编辑后希望保留的画面提示词与景别/运镜；仅用于展示与再次编辑。 */
+  shotPrompt?: string;
+  shot?: string;
   startedAt: string;
   finishedAt?: string;
   error?: string;
@@ -121,6 +132,7 @@ export interface SerializedJob {
   segments?: SegmentResult[];
   video?: VideoInfo;
   edit?: VideoEditState;
+  bgm?: BgmInfo & { url: string };
 }
 
 
@@ -310,7 +322,8 @@ export class JobManager {
   serialize(record: JobRecord, detail = false): SerializedJob {
     const base = `/api/videos/${record.id}`;
     // 局部修改后给播放器地址加版本号，避免浏览器继续用旧成片缓存。
-    const version = record.edit?.finishedAt ? `?v=${encodeURIComponent(record.edit.finishedAt)}` : "";
+    const stamps = [record.edit?.finishedAt, record.result?.mediaUpdatedAt].filter(Boolean);
+    const version = stamps.length > 0 ? `?v=${encodeURIComponent(stamps.join("-"))}` : "";
     return {
       id: record.id,
       topic: record.topic,
@@ -330,6 +343,14 @@ export class JobManager {
       error: record.error,
       errorStage: record.errorStage,
       edit: record.edit,
+      ...(record.result?.bgm
+        ? {
+            bgm: {
+              ...record.result.bgm,
+              url: `/api/bgm/${encodeURIComponent(record.result.bgm.id)}`,
+            },
+          }
+        : {}),
       ...(detail && record.result
         ? {
             script: record.result.script,
@@ -344,10 +365,16 @@ export class JobManager {
   }
 
   /**
-   * 对一个已完成任务的分镜做局部修改：调用视频编辑模型重绘画面，保留原音轨，
-   * 再用新的分镜重新拼接成片。编辑是异步的，接口先返回 202，前端轮询任务详情。
+   * 对一个已完成任务的分镜做重绘：百炼渠道调用视频编辑模型，其他已启用渠道按新提示词
+   * 重新生成这一镜；保留原音轨/字幕时间轴后重新拼接。异步执行，前端轮询任务详情。
    */
-  startVideoEdit(id: string, segmentIndex: number, prompt: string): JobRecord {
+  startVideoEdit(
+    id: string,
+    segmentIndex: number,
+    prompt: string,
+    shotPrompt?: string,
+    shot?: string,
+  ): JobRecord {
     const record = this.jobs.get(id);
     if (!record) {
       throw new AppError("任务不存在", { code: "JOB_NOT_FOUND", status: 404 });
@@ -369,24 +396,303 @@ export class JobManager {
     if (trimmed.length > 2000) {
       throw new AppError("局部修改要求不能超过 2000 字", { code: "JOB_EDIT_PROMPT_TOO_LONG", status: 400 });
     }
-    if (!isVideoEditSupported(record.config.videoGen)) {
+    const canUseVideoEdit = isVideoEditSupported(record.config.videoGen);
+    const canRegenerate =
+      record.config.videoGen.provider === "http" && Boolean(record.config.videoGen.apiKey);
+    if (!canUseVideoEdit && !canRegenerate) {
       throw new AppError(
-        "局部修改依赖阿里百炼的视频编辑模型；当前 AI 画面渠道不是阿里百炼，请切换到阿里百炼渠道后再使用。",
+        "当前 AI 画面渠道没有可用的 API Key，无法重绘分镜；请先在设置里启用并填写画面生成 API Key。",
         { code: "JOB_EDIT_UNSUPPORTED", status: 409 },
       );
     }
+    const nextShotPrompt = shotPrompt?.trim().slice(0, 1500);
+    const nextShot = shot?.trim().slice(0, 300);
     record.edit = {
       status: "running",
       segmentIndex,
       prompt: trimmed,
+      ...(nextShotPrompt ? { shotPrompt: nextShotPrompt } : {}),
+      ...(nextShot ? { shot: nextShot } : {}),
       startedAt: new Date().toISOString(),
     };
     void this.persistSafely(record);
-    void this.runVideoEdit(record, segmentIndex, trimmed);
+    if (canUseVideoEdit) {
+      void this.runVideoEdit(record, segmentIndex, trimmed, nextShotPrompt, nextShot);
+    } else {
+      void this.runShotRegeneration(record, segmentIndex, trimmed, nextShotPrompt, nextShot);
+    }
     return record;
   }
 
-  private async runVideoEdit(record: JobRecord, segmentIndex: number, prompt: string): Promise<void> {
+  /** 给已完成任务混入/替换背景音乐；重复调用时从无 BGM 的备份重新混音，避免叠音。 */
+  async applyBackgroundMusic(
+    id: string,
+    bgmId: string,
+    volume: number,
+    name: string,
+  ): Promise<JobRecord> {
+    const record = this.jobs.get(id);
+    if (!record) throw new AppError("任务不存在", { code: "JOB_NOT_FOUND", status: 404 });
+    if (record.state !== "succeeded" || !record.result) {
+      throw new AppError("只有已生成完成的任务才能添加背景音乐", { code: "JOB_NOT_EDITABLE", status: 409 });
+    }
+    if (record.edit?.status === "running") {
+      throw new AppError("这个任务正在修改分镜，请等当前修改完成", { code: "JOB_EDIT_RUNNING", status: 409 });
+    }
+    if (!isBgmId(bgmId)) {
+      throw new AppError("背景音乐文件无效", { code: "BGM_INVALID", status: 400 });
+    }
+    const bgmFile = bgmFilePath(record.config.libraryDir, bgmId);
+    try {
+      await fsp.access(bgmFile, fs.constants.R_OK);
+    } catch {
+      throw new AppError("背景音乐文件不存在，请重新上传", { code: "BGM_NOT_FOUND", status: 404 });
+    }
+    if (!Number.isFinite(volume) || volume < 0 || volume > 1) {
+      throw new AppError("背景音乐音量必须在 0 到 1 之间", { code: "BGM_VOLUME_INVALID", status: 400 });
+    }
+    const result = record.result;
+    const jobDir = path.dirname(result.videoPath);
+    const backup = path.join(jobDir, "video-nobgm.mp4");
+    const hasBgm = Boolean(result.bgm);
+    const hasBackup = await fsp.access(backup, fs.constants.R_OK).then(() => true, () => false);
+    // 第一次加音乐前保留一份无 BGM 的成片；之后只从这份备份重新混音。
+    if (!hasBackup) {
+      if (hasBgm) {
+        this.logger.warn(`任务 ${id} 有背景音乐记录但缺少无 BGM 备份，将在当前成片上重新混音`);
+      } else {
+        await fsp.copyFile(result.videoPath, backup);
+      }
+    }
+    const source = hasBackup ? backup : result.videoPath;
+    const temp = path.join(jobDir, `bgm-${Date.now()}.mp4`);
+    await mixBackgroundMusic({
+      videoFile: source,
+      bgmFile,
+      outputFile: temp,
+      volume,
+      logger: this.logger,
+    });
+    await fsp.rename(temp, result.videoPath);
+    result.bgm = {
+      id: bgmId,
+      name: name.trim().slice(0, 120) || "背景音乐",
+      volume,
+      updatedAt: new Date().toISOString(),
+    };
+    result.mediaUpdatedAt = result.bgm.updatedAt;
+    await fsp.writeFile(result.resultPath, JSON.stringify(result, null, 2), "utf8");
+    await this.persistSafely(record);
+    this.logger.info(`任务 ${id} 已添加背景音乐（音量 ${Math.round(volume * 100)}%）`);
+    return record;
+  }
+
+  /** 移除背景音乐并恢复添加前的成片；没有备份时说明无法恢复。 */
+  async removeBackgroundMusic(id: string): Promise<JobRecord> {
+    const record = this.jobs.get(id);
+    if (!record) throw new AppError("任务不存在", { code: "JOB_NOT_FOUND", status: 404 });
+    if (record.state !== "succeeded" || !record.result) {
+      throw new AppError("只有已生成完成的任务才能移除背景音乐", { code: "JOB_NOT_EDITABLE", status: 409 });
+    }
+    if (record.edit?.status === "running") {
+      throw new AppError("这个任务正在修改分镜，请等当前修改完成", { code: "JOB_EDIT_RUNNING", status: 409 });
+    }
+    const result = record.result;
+    if (!result.bgm) throw new AppError("这个任务还没有背景音乐", { code: "BGM_NOT_FOUND", status: 404 });
+    const backup = path.join(path.dirname(result.videoPath), "video-nobgm.mp4");
+    const hasBackup = await fsp.access(backup, fs.constants.R_OK).then(() => true, () => false);
+    if (!hasBackup) {
+      throw new AppError("找不到无背景音乐的原始成片，无法自动移除；请重新生成或重新添加背景音乐", {
+        code: "BGM_BACKUP_MISSING",
+        status: 409,
+      });
+    }
+    await fsp.copyFile(backup, result.videoPath);
+    await fsp.rm(backup, { force: true });
+    delete result.bgm;
+    result.mediaUpdatedAt = new Date().toISOString();
+    await fsp.writeFile(result.resultPath, JSON.stringify(result, null, 2), "utf8");
+    await this.persistSafely(record);
+    this.logger.info(`任务 ${id} 已移除背景音乐`);
+    return record;
+  }
+
+  /** 替换一镜后用全部分镜重新拼接，并在有背景音乐时从无 BGM 版本重新混音。 */
+  private async reconcatAfterEdit(
+    record: JobRecord,
+    segmentIndex: number,
+    editedFile: string,
+  ): Promise<number> {
+    const result = record.result!;
+    const jobDir = this.jobDir(record);
+    const segmentFiles = result.segments.map((item, index) => {
+      if (index === segmentIndex - 1) return editedFile;
+      if (!item.renderedFile) throw new AppError("有分镜缺少渲染文件，无法重新拼接", { code: "JOB_SEGMENT_NOT_FOUND" });
+      return path.resolve(jobDir, item.renderedFile);
+    });
+    const tempFinal = path.join(jobDir, `final-edit-${Date.now()}.mp4`);
+    const durationSec = await concatSegments({
+      segmentFiles,
+      outputFile: tempFinal,
+      jobDir,
+      config: record.config,
+      logger: this.logger,
+    });
+    const bgmBackup = path.join(jobDir, "video-nobgm.mp4");
+    if (result.bgm) {
+      try {
+        await fsp.copyFile(tempFinal, bgmBackup);
+        const mixed = path.join(jobDir, `final-edit-bgm-${Date.now()}.mp4`);
+        await mixBackgroundMusic({
+          videoFile: tempFinal,
+          bgmFile: bgmFilePath(record.config.libraryDir, result.bgm.id),
+          outputFile: mixed,
+          volume: result.bgm.volume,
+          logger: this.logger,
+        });
+        await fsp.rename(mixed, tempFinal);
+        result.mediaUpdatedAt = new Date().toISOString();
+      } catch (error) {
+        // 重绘已经成功；背景音乐失败不应让整次修改回滚。清掉记录，提示用户重新添加。
+        await fsp.rm(bgmBackup, { force: true });
+        delete result.bgm;
+        result.warnings = [...(result.warnings ?? []), `修改分镜后重新混入背景音乐失败：${toErrorMessage(error)}`];
+        this.logger.warn(`任务 ${record.id} 修改分镜后重新混入背景音乐失败：${toErrorMessage(error)}`);
+      }
+    } else {
+      await fsp.rm(bgmBackup, { force: true });
+    }
+    await fsp.rename(tempFinal, result.videoPath);
+    const posterFile = result.posterPath ?? path.join(jobDir, "poster.jpg");
+    await extractPoster(result.videoPath, posterFile)
+      .then(() => {
+        result.posterPath = posterFile;
+      })
+      .catch((error) => {
+        this.logger.warn(`局部修改后更新封面失败（不影响成片）：${toErrorMessage(error)}`);
+      });
+    return durationSec;
+  }
+
+  private async runShotRegeneration(
+    record: JobRecord,
+    segmentIndex: number,
+    prompt: string,
+    shotPrompt?: string,
+    shot?: string,
+  ): Promise<void> {
+    try {
+      const result = record.result!;
+      const segment = result.segments[segmentIndex - 1]!;
+      const jobDir = this.jobDir(record);
+      const editDir = path.join(jobDir, "edits", `regen-${String(segmentIndex).padStart(2, "0")}-${Date.now()}`);
+      await fsp.mkdir(editDir, { recursive: true });
+      const provider =
+        this.options.videoGenFactory?.(record.config, this.logger) ??
+        createVideoGenProvider(record.config, this.logger);
+      if (!provider) {
+        throw new AppError("当前 AI 画面渠道未启用，无法重绘分镜", {
+          code: "JOB_EDIT_UNSUPPORTED",
+          status: 409,
+        });
+      }
+      const oldFile = path.resolve(jobDir, segment.renderedFile!);
+      const audioPath = path.join(editDir, "original-audio.m4a");
+      try {
+        await runFfmpeg([
+          "-y", "-hide_banner", "-loglevel", "error",
+          "-i", oldFile, "-vn", "-c:a", "aac", "-b:a", "128k", audioPath,
+        ], { timeoutMs: 120_000 });
+      } catch (error) {
+        this.logger.warn(`提取分镜 ${segmentIndex} 原音轨失败，改用静音：${toErrorMessage(error)}`);
+        await generateSilentAudio(audioPath, segment.durationSec);
+      }
+      const clipSec = Math.min(
+        10,
+        Math.max(record.config.videoGen.clipDurationSec, Math.ceil(segment.durationSec)),
+      );
+      this.logger.info(`开始重绘任务 ${record.id} 分镜 ${segmentIndex}（${clipSec}s）`);
+      let generationPrompt = prompt;
+      if (shotPrompt?.trim()) {
+        const extra = prompt
+          .replace(shotPrompt, "")
+          .replace(/景别与运镜：.*/g, "")
+          .replace(/画面提示词：/g, "")
+          .trim();
+        generationPrompt = [shotPrompt.trim(), extra ? `修改要求：${extra}` : "", shot ? `景别与运镜：${shot}` : ""]
+          .filter(Boolean)
+          .join("\n");
+      }
+      const generated = await provider.generate({ prompt: generationPrompt, durationSec: clipSec }, editDir);
+      const scriptSegment = result.script.segments[segmentIndex - 1];
+      if (!scriptSegment) throw new AppError("找不到分镜脚本", { code: "JOB_SEGMENT_NOT_FOUND" });
+      const rendered = await renderSegment({
+        index: segmentIndex,
+        segment: {
+          ...scriptSegment,
+          ...(shot ? { shot } : {}),
+        },
+        material: null,
+        materialPath: generated.file,
+        tts: {
+          provider: segment.ttsProvider,
+          voice: segment.voice,
+          audioPath,
+          durationSec: segment.durationSec,
+          cached: true,
+        },
+        durationSec: segment.durationSec,
+        cues:
+          segment.cues?.length
+            ? segment.cues
+            : [{ startSec: 0, endSec: segment.durationSec, text: segment.narration }],
+        config: record.config,
+        jobDir: editDir,
+        topic: record.topic,
+        logger: this.logger,
+      });
+      const durationSec = await this.reconcatAfterEdit(record, segmentIndex, rendered.file);
+      segment.renderedFile = path.relative(jobDir, rendered.file).split(path.sep).join("/");
+      segment.renderedSha256 = sha256((await fsp.readFile(rendered.file)).toString("base64"));
+      segment.edited = true;
+      segment.editPrompt = prompt;
+      segment.source = "generated";
+      segment.generated = { provider: generated.provider, model: generated.model };
+      delete segment.imageToVideo;
+      if (shotPrompt) segment.shotPrompt = shotPrompt;
+      if (shot) {
+        segment.shot = shot;
+        scriptSegment.shot = shot;
+      }
+      result.durationSec = durationSec;
+      result.mediaUpdatedAt = new Date().toISOString();
+      await fsp.writeFile(result.resultPath, JSON.stringify(result, null, 2), "utf8");
+      record.edit = {
+        ...record.edit!,
+        status: "succeeded",
+        finishedAt: new Date().toISOString(),
+      };
+      await this.persistSafely(record);
+      this.logger.info(`重绘完成：${record.id} 分镜 ${segmentIndex}`);
+    } catch (error) {
+      record.edit = {
+        ...record.edit!,
+        status: "failed",
+        error: toErrorMessage(error),
+        finishedAt: new Date().toISOString(),
+      };
+      await this.persistSafely(record);
+      this.logger.error(`重绘失败：${record.id} 分镜 ${segmentIndex}`, error);
+    }
+  }
+
+  private async runVideoEdit(
+    record: JobRecord,
+    segmentIndex: number,
+    prompt: string,
+    shotPrompt?: string,
+    shot?: string,
+  ): Promise<void> {
     const result = record.result;
     if (!result) return;
     const jobDir = path.dirname(result.videoPath);
@@ -411,33 +717,14 @@ export class JobManager {
         logger: this.logger,
       });
 
-      const segmentFiles = result.segments.map((item, index) => {
-        if (index === segmentIndex - 1) return edited.file;
-        if (!item.renderedFile) throw new AppError("有分镜缺少渲染文件，无法重新拼接", { code: "JOB_SEGMENT_NOT_FOUND" });
-        return path.resolve(jobDir, item.renderedFile);
-      });
-      const tempFinal = path.join(jobDir, `final-edit-${Date.now()}.mp4`);
-      const durationSec = await concatSegments({
-        segmentFiles,
-        outputFile: tempFinal,
-        jobDir,
-        config: record.config,
-        logger: this.logger,
-      });
-      await fsp.rename(tempFinal, result.videoPath);
-      const posterFile = result.posterPath ?? path.join(jobDir, "poster.jpg");
-      await extractPoster(result.videoPath, posterFile)
-        .then(() => {
-          result.posterPath = posterFile;
-        })
-        .catch((error) => {
-          this.logger.warn(`局部修改后更新封面失败（不影响成片）：${toErrorMessage(error)}`);
-        });
+      const durationSec = await this.reconcatAfterEdit(record, segmentIndex, edited.file);
 
       segment.renderedFile = path.relative(jobDir, edited.file).split(path.sep).join("/");
       segment.renderedSha256 = sha256((await fsp.readFile(edited.file)).toString("base64"));
       segment.edited = true;
       segment.editPrompt = prompt;
+      if (shotPrompt) segment.shotPrompt = shotPrompt;
+      if (shot) segment.shot = shot;
       result.durationSec = durationSec;
       await fsp.writeFile(path.join(jobDir, "result.json"), JSON.stringify(result, null, 2), "utf8");
       record.edit = {

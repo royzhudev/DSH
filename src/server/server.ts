@@ -23,6 +23,8 @@ import { isAiVideoEnabled, isImageGenEnabled } from "../config.js";
 import { MaterialLibrary, materialType } from "../materials/library.js";
 import { materialTagPool } from "../materials/match.js";
 import { ensureDir, isInside, sanitizeFilename, sha256, shortId } from "../util/fs.js";
+import { bgmContentType, bgmExtension, bgmFilePath, isBgmId, saveBgm } from "../bgm.js";
+import { probeMedia } from "../media/ffmpeg.js";
 import {
   CastLibrary,
   castImageType,
@@ -633,6 +635,45 @@ async function handleUpload(
   }
 }
 
+/** 上传背景音乐：只接受常见音频格式，校验确有音轨后落盘，任务里按 id 引用。 */
+async function handleBgmUpload(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  ctx: ServerContext,
+): Promise<void> {
+  const upload = await readMultipartUpload(req, ctx.config, {
+    accept: (filename) => Boolean(bgmExtension(filename)),
+    unsupportedMessage: (filename) =>
+      `不支持的音频格式：${path.extname(filename) || "未知"}（支持 mp3/wav/m4a/aac/ogg）`,
+    unsupportedCode: "BGM_UNSUPPORTED",
+    required: true,
+  });
+  try {
+    let probe;
+    try {
+      probe = await probeMedia(upload.file!.tempPath);
+    } catch (error) {
+      throw new AppError("无法解析这个音频文件，请换一个 mp3/wav/m4a/aac/ogg 文件", {
+        code: "BGM_INVALID",
+        status: 400,
+        cause: error,
+      });
+    }
+    if (!probe.hasAudio) {
+      throw new AppError("这个文件里没有音频轨道，请换一个音频文件", {
+        code: "BGM_NO_AUDIO",
+        status: 400,
+      });
+    }
+    const saved = await saveBgm(ctx.config.libraryDir, upload.file!.tempPath, upload.file!.filename);
+    sendJson(res, 201, {
+      bgm: { id: saved.id, name: saved.name, url: `/api/bgm/${saved.id}` },
+    });
+  } finally {
+    await fsp.rm(upload.tempDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 /**
  * 角色库试听：用指定音色与人物设定合成一句示例台词，直接返回音频。
  * 不落任务、不改设置，试听失败也不影响角色保存。
@@ -793,6 +834,8 @@ function apiIndex(config: AppConfig): Record<string, unknown> {
       changeOwnPassword: "POST /api/me/password {currentPassword, password}",
       createVideo:
         "POST /api/videos {topic, story?, castIds?, targetDurationSec?, maxSegments?, voice?, videoModel?, aspectRatio?: \"9:16\"|\"16:9\", visualStyle?, ...}",
+      uploadBgm: "POST /api/bgm (multipart file，mp3/wav/m4a/aac/ogg)",
+      jobBgm: "POST/DELETE /api/videos/:id/bgm {bgmId, volume?, name?}",
       listVideos: "GET /api/videos",
       videoStatus: "GET /api/videos/:id",
       videoFile: "GET /api/videos/:id/video",
@@ -2356,6 +2399,26 @@ async function handleRequest(
     return;
   }
 
+  if (pathname === "/api/bgm" && method === "POST") {
+    await handleBgmUpload(req, res, ctx);
+    return;
+  }
+
+  const bgmFileMatch = /^\/api\/bgm\/([^/]+)$/.exec(pathname);
+  if (bgmFileMatch && method === "GET") {
+    requireContext(ctx, "试听背景音乐");
+    const id = decodeURIComponent(bgmFileMatch[1]!);
+    if (!isBgmId(id)) {
+      throw new AppError("背景音乐不存在", { code: "BGM_NOT_FOUND", status: 404 });
+    }
+    const file = bgmFilePath(ctx.config.libraryDir, id);
+    if (!isInside(ctx.config.libraryDir, file)) {
+      throw new AppError("背景音乐不存在", { code: "BGM_NOT_FOUND", status: 404 });
+    }
+    await serveFile(req, res, file, bgmContentType(id));
+    return;
+  }
+
   if (pathname === "/api/scripts/generate" && method === "POST") {
     await handleGenerateScript(req, res, ctx);
     return;
@@ -2414,21 +2477,42 @@ async function handleRequest(
     return;
   }
 
+  const jobBgm = /^\/api\/videos\/([a-zA-Z0-9-]+)\/bgm$/.exec(pathname);
+  if (jobBgm && method === "POST") {
+    const record = requireOwnedJob(ctx, jobBgm[1]!);
+    const body = await readJsonBody(req);
+    const bgmId = optionalString(body.bgmId) ?? "";
+    const volume = body.volume === undefined ? 0.2 : Number(body.volume);
+    const name = optionalString(body.name) ?? "背景音乐";
+    const updated = await ctx.jobs.applyBackgroundMusic(record.id, bgmId, volume, name);
+    sendJson(res, 200, ctx.jobs.serialize(updated, true));
+    return;
+  }
+  if (jobBgm && method === "DELETE") {
+    const record = requireOwnedJob(ctx, jobBgm[1]!);
+    const updated = await ctx.jobs.removeBackgroundMusic(record.id);
+    sendJson(res, 200, ctx.jobs.serialize(updated, true));
+    return;
+  }
+
   const jobEdit = /^\/api\/videos\/([a-zA-Z0-9-]+)\/edit$/.exec(pathname);
   if (jobEdit && method === "POST") {
+    const record = requireOwnedJob(ctx, jobEdit[1]!);
     const body = await readJsonBody(req);
     const segmentIndex = Number(body.segmentIndex);
     if (!Number.isInteger(segmentIndex) || segmentIndex < 1) {
       throw new AppError("请选择要修改的分镜", { code: "JOB_SEGMENT_NOT_FOUND", status: 400 });
     }
     const prompt = optionalString(body.prompt) ?? "";
-    const record = ctx.jobs.startVideoEdit(jobEdit[1]!, segmentIndex, prompt);
+    const shotPrompt = optionalString(body.shotPrompt);
+    const shot = optionalString(body.shot);
+    const updated = ctx.jobs.startVideoEdit(record.id, segmentIndex, prompt, shotPrompt, shot);
     res.writeHead(202, {
       ...securityHeaders(),
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
     });
-    res.end(`${JSON.stringify(ctx.jobs.serialize(record, true), null, 2)}\n`);
+    res.end(`${JSON.stringify(ctx.jobs.serialize(updated, true), null, 2)}\n`);
     return;
   }
 
