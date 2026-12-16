@@ -20,6 +20,7 @@ import type {
 import type { Logger } from "../logger.js";
 import { AppError, toErrorMessage } from "../errors.js";
 import { isAiVideoEnabled, isImageGenEnabled } from "../config.js";
+import { isVideoStyleId } from "../video-style.js";
 import { MaterialLibrary, materialType } from "../materials/library.js";
 import { materialTagPool } from "../materials/match.js";
 import { ensureDir, isInside, sanitizeFilename, sha256, shortId } from "../util/fs.js";
@@ -841,7 +842,7 @@ function apiIndex(config: AppConfig): Record<string, unknown> {
       videoFile: "GET /api/videos/:id/video",
       videoPoster: "GET /api/videos/:id/poster",
       subtitles: "GET /api/videos/:id/subtitles",
-      generateScript: "POST /api/scripts/generate {topic, story?, castIds?}",
+      generateScript: "POST /api/scripts/generate {topic, story?, castIds?, visualStyle?}",
       listCast: "GET /api/cast",
       createCast: "POST /api/cast (multipart: kind, name, description?, file?)",
       updateCast: "PATCH /api/cast/:id {name?, description?, kind?}",
@@ -1661,6 +1662,10 @@ async function handleGenerateScript(
   }
   const story = optionalStory(body);
   const castIds = optionalCastIds(body);
+  const visualStyle = optionalString(body.visualStyle);
+  if (visualStyle !== undefined && !isVideoStyleId(visualStyle)) {
+    throw new AppError("不支持的画面风格", { code: "INVALID_OPTIONS", status: 400 });
+  }
   const allCast = await ctx.cast.list();
   const selectedCast = selectCastAssets(allCast, castIds);
   // 预览同样会在调用模型前拦截明显问题，避免预览就产生费用。
@@ -1675,6 +1680,7 @@ async function handleGenerateScript(
       availableTags: materialTagPool(materials),
       ...(story ? { story } : {}),
       ...(body.dialogue === true ? { dialogue: true } : {}),
+      ...(visualStyle ? { visualStyle } : {}),
       ...(selectedCast.length > 0
         ? {
             cast: selectedCast.map(({ name, kind, description }) => ({ name, kind, description })),

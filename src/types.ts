@@ -504,6 +504,8 @@ export interface ScriptRequest {
   cast?: Array<Pick<CastAsset, "name" | "kind" | "description">>;
   /** 生成人物对话（多角色台词）而不是第三人称旁白。 */
   dialogue?: boolean;
+  /** 创作页选择的画面风格 id；写入脚本要求，让 scene/shot 与最终画风一致。 */
+  visualStyle?: string;
 }
 
 export interface ScriptProvider {
