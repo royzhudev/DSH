@@ -1136,6 +1136,36 @@ test("分镜提示词：包含本镜内容，并可按机位变化避免相邻�
   assert.ok(varied.includes("近景"));
 });
 
+test("分镜提示词：长角色设定被截断时仍保留最前面的画风", () => {
+  const cast = Array.from({ length: 10 }, (_, index) => ({
+    id: `cast-${index}`,
+    kind: "character" as const,
+    name: `角色${index + 1}`,
+    description: "很长的外观设定，".repeat(60),
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  }));
+  const prompt = buildShotPrompt({
+    topic: "长提示词画风测试",
+    index: 1,
+    total: 6,
+    segment: {
+      id: 1,
+      narration: "这一镜要检查画风是否还在。",
+      keywords: ["测试"],
+      scene: "很长的场景描述，".repeat(80),
+      shot: "很长的镜头描述，".repeat(80),
+    },
+    cast,
+    styleSuffix: "竖屏 9:16，2D 动漫风格，清晰线稿与赛璐璐上色。",
+  });
+  assert.equal(prompt.length, 1500, "提示词仍应遵守 1500 字上限");
+  const styleIndex = prompt.indexOf("2D 动漫风格");
+  assert.ok(styleIndex >= 0 && styleIndex < 120, "画风必须出现在提示词最前面");
+  assert.match(prompt, /全片统一画面风格/);
+  assert.match(prompt, /不要切换成其他画风/);
+});
+
 test("HTTP 视频：One API Lumi Seedance 用 content[] 提交纯文字任务并轮询成片", async () => {
   const dir = await makeTempDir();
   const clip = path.join(dir, "clip.mp4");

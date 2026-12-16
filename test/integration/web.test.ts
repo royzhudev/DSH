@@ -530,6 +530,7 @@ test(
       topic: "城市夜景",
       targetDurationSec: 10,
       maxSegments: 2,
+      visualStyle: "2d-anime",
     });
     assert.equal(previewResponse.status, 200);
     const preview = (await previewResponse.json()) as {

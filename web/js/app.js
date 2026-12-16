@@ -1269,6 +1269,7 @@ async function previewScript() {
         castIds: values.castIds,
         targetDurationSec: values.targetDurationSec,
         maxSegments: values.maxSegments,
+        visualStyle: values.visualStyle,
         ...(values.dialogue ? { dialogue: true } : {}),
       },
     });

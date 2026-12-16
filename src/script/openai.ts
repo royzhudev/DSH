@@ -2,6 +2,7 @@ import { AppError } from "../errors.js";
 import type { Logger } from "../logger.js";
 import type { Script, ScriptProvider, ScriptRequest, ScriptSettings } from "../types.js";
 import { truncate } from "../util/text.js";
+import { VIDEO_STYLE_OPTIONS } from "../video-style.js";
 import { normalizeScript, parseScriptJson } from "./parse.js";
 
 const SYSTEM_PROMPT = `你是一名资深短剧编导，擅长把主题或剧本拆成竖屏短剧分镜。
@@ -21,6 +22,17 @@ function castSection(request: ScriptRequest): string {
 ${lines.join("\n")}
 要求：每个分镜用 cast 列出该镜头出场的名称（只能来自上面的清单，没有出场就给空数组）；
 同一人物/道具的服装、发型、年龄、外形在整条片子里保持不变。`;
+}
+
+function styleSection(request: ScriptRequest): string {
+  if (!request.visualStyle) return "";
+  const style = VIDEO_STYLE_OPTIONS.find((option) => option.id === request.visualStyle);
+  if (!style) return "";
+  return `
+
+全片画面风格（所有分镜必须统一为「${style.label}」）：
+${style.prompt}
+写 scene 和 shot 时必须延续这一画风；不要在场景里写与画风冲突的实拍、动画或渲染方式，也不要让不同分镜切换风格。`;
 }
 
 function storySection(request: ScriptRequest): string {
@@ -78,7 +90,7 @@ function buildUserPrompt(request: ScriptRequest): string {
   const speech = dialogue
     ? "2. 这是人物对话短剧：每个分镜写 2 到 4 句台词，用 lines 按说话顺序输出（speaker 用角色名）；台词要口语化、有冲突和反转，每句不超过 30 个汉字；不要写第三人称旁白，不要用“他说”“她问”这类转述。"
     : "2. 每个分镜的口播文案 20 到 60 个汉字，口语化、有节奏，开头 2 秒内抓住注意力，结尾有总结或互动引导。";
-  return `请围绕主题「${request.topic}」写一条竖屏短剧脚本。${storySection(request)}${castSection(request)}
+  return `请围绕主题「${request.topic}」写一条竖屏短剧脚本。${styleSection(request)}${storySection(request)}${castSection(request)}
 
 硬性要求：
 ${
