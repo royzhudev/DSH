@@ -122,12 +122,23 @@ export interface SegmentPlan {
   /** 实际进入拼接的渲染文件（相对任务目录）与内容哈希，用于拼接校验。 */
   renderedFile?: string;
   renderedSha256?: string;
+  /** 本镜实际提交给画面模型的提示词；素材/背景镜头为空。 */
+  shotPrompt?: string;
 }
 
 export interface VideoInfo {
   width: number;
   height: number;
   fps: number;
+}
+
+/** 成片背景音乐；文件保存在素材库 bgm 子目录，按 id 引用。 */
+export interface BgmInfo {
+  id: string;
+  name: string;
+  /** 相对人声的音量，0–1。 */
+  volume: number;
+  updatedAt: string;
 }
 
 export interface SegmentResult {
@@ -160,6 +171,10 @@ export interface SegmentResult {
   };
   /** 该分镜实际进入拼接的渲染文件（相对任务目录）。 */
   renderedFile?: string;
+  /** 生成该镜时实际使用的完整画面提示词，可在任务详情里查看/编辑。 */
+  shotPrompt?: string;
+  /** 该镜相对自身时间轴的字幕，局部重绘时用于重新烧录。 */
+  cues?: SubtitleCue[];
   /** 是否被局部编辑过；保留最后一次编辑指令便于追溯。 */
   edited?: boolean;
   editPrompt?: string;
@@ -194,6 +209,10 @@ export interface PipelineResult {
   segments: SegmentResult[];
   /** 生成过程中不致命、但需要告知用户的问题（如画面生成失败已回退）。 */
   warnings?: string[];
+  /** 成片背景音乐；不存在表示未添加。 */
+  bgm?: BgmInfo;
+  /** 成片媒体最近一次变化的时间，用于播放器缓存失效。 */
+  mediaUpdatedAt?: string;
   video: VideoInfo;
 }
 

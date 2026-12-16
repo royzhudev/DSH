@@ -1501,13 +1501,14 @@ function publishCardHtml(job) {
 function segmentEditStatusHtml(job) {
   const edit = job.edit;
   if (!edit) return "";
+  const summary = (edit.shotPrompt ?? edit.prompt).slice(0, 80);
   if (edit.status === "running") {
-    return `<div class="segment-edit-status running" id="segment-edit-status">${icon("wand", 15)}<span>正在局部修改分镜 ${esc(edit.segmentIndex)}：${esc(edit.prompt)}。完成后成片和播放器会自动刷新，请不要关闭页面。</span></div>`;
+    return `<div class="segment-edit-status running" id="segment-edit-status">${icon("wand", 15)}<span>正在重绘分镜 ${esc(edit.segmentIndex)}：${esc(summary)}。完成后成片和播放器会自动刷新，请不要关闭页面。</span></div>`;
   }
   if (edit.status === "failed") {
-    return `<div class="segment-edit-status failed" id="segment-edit-status">${icon("alert", 15)}<span>分镜 ${esc(edit.segmentIndex)} 局部修改失败：${esc(edit.error ?? "未知错误")}。可以修改描述后重试。</span></div>`;
+    return `<div class="segment-edit-status failed" id="segment-edit-status">${icon("alert", 15)}<span>分镜 ${esc(edit.segmentIndex)} 重绘失败：${esc(edit.error ?? "未知错误")}。可以修改描述后重试。</span></div>`;
   }
-  return `<div class="segment-edit-status" id="segment-edit-status">${icon("check", 15)}<span>分镜 ${esc(edit.segmentIndex)} 已局部修改：${esc(edit.prompt)}。成片已重新拼接，原台词音轨保持不变。</span></div>`;
+  return `<div class="segment-edit-status" id="segment-edit-status">${icon("check", 15)}<span>分镜 ${esc(edit.segmentIndex)} 已按新提示词重绘：${esc(summary)}。成片已重新拼接，原台词音轨保持不变。</span></div>`;
 }
 
 function segmentEditDialogHtml() {
@@ -1515,24 +1516,34 @@ function segmentEditDialogHtml() {
     <form id="segment-edit-form" novalidate>
       <div class="dialog-head">
         <div>
-          <div class="card-title">局部修改分镜</div>
-          <div class="card-sub" id="segment-edit-sub">用一句话说明要改哪里，画面模型只重绘这一镜</div>
+          <div class="card-title">编辑分镜</div>
+          <div class="card-sub" id="segment-edit-sub">修改画面提示词、景别与运镜，画面模型只重绘这一镜</div>
         </div>
         <button class="icon-btn" type="button" id="close-segment-edit-dialog" aria-label="关闭">${icon("x", 16)}</button>
       </div>
       <div class="dialog-body">
         <input type="hidden" id="segment-edit-index" value="" />
         <div class="field">
-          <label for="segment-edit-prompt">修改要求</label>
-          <textarea class="textarea" id="segment-edit-prompt" rows="4" maxlength="2000" placeholder="例如：编辑视频，把男生手里的纸杯换成红色礼盒；保持人物、动作和镜头不变"></textarea>
-          <span class="hint">支持增删元素、替换服装/道具、改背景或风格。写清「改什么、保留什么」效果更稳；单镜需 2–10 秒。</span>
+          <label for="segment-edit-shot-prompt">画面提示词</label>
+          <textarea class="textarea" id="segment-edit-shot-prompt" rows="6" maxlength="1500" placeholder="描述这一镜的场景、人物动作、构图、光线和风格"></textarea>
+          <span class="hint">生成时实际使用的提示词；可改场景、人物、道具、光线与画风。</span>
         </div>
+        <div class="field">
+          <label for="segment-edit-shot">景别与运镜</label>
+          <input class="input" id="segment-edit-shot" maxlength="300" placeholder="例如：中景，缓慢推镜" />
+        </div>
+        <div class="field">
+          <label for="segment-edit-prompt">补充修改要求 <span class="optional">可选</span></label>
+          <textarea class="textarea" id="segment-edit-prompt" rows="3" maxlength="1000" placeholder="例如：把男生手里的纸杯换成红色礼盒；保持人物、动作和镜头不变"></textarea>
+          <span class="hint">写清「改什么、保留什么」效果更稳；单镜需 2–10 秒。</span>
+        </div>
+        <p class="hint" id="segment-edit-subtitle"></p>
         <div class="settings-note">${icon("info", 16)}<span>编辑只改画面，原分镜的台词音轨和字幕时间轴会保留；成片会自动重新拼接。光影或文字区域改动过大时可能出现轻微伪影。模型处理通常需要几分钟，请留在本页等待。</span></div>
         <div class="dialog-error" id="segment-edit-error" hidden></div>
       </div>
       <div class="dialog-actions">
         <button class="btn btn-ghost" type="button" id="cancel-segment-edit">取消</button>
-        <button class="btn btn-primary" type="submit" id="save-segment-edit">${icon("wand", 15)} 开始修改</button>
+        <button class="btn btn-primary" type="submit" id="save-segment-edit">${icon("wand", 15)} 开始重绘</button>
       </div>
     </form>
   </dialog>`;
@@ -1545,10 +1556,10 @@ function scriptSectionHtml(job) {
   const videoChannel = state.settings?.videoGenChannels?.find(
     (item) => item.channel === state.settings?.videoGen?.channel,
   );
-  const videoEditReady = videoChannel
-    ? videoChannel.editSupported
-    : state.settings?.videoGen?.channel !== "aggregator-seedance2" &&
-        state.settings?.videoGen?.channel !== "airongce-seedance";
+  const videoRegenReady =
+    state.settings?.videoGen?.provider === "http" && Boolean(state.settings?.videoGen?.apiKeySet);
+  const videoEditReady =
+    videoRegenReady || Boolean(videoChannel?.editSupported && state.settings?.videoGen?.apiKeySet);
   return `<section class="card mt-24">
     <div class="card-head">
       <div><div class="card-title">分镜脚本</div><div class="card-sub">${esc(job.script?.title ?? job.topic)}</div></div>
@@ -1592,11 +1603,11 @@ function scriptSectionHtml(job) {
               <div class="visual">
                 <strong>画面来源</strong>
                 ${esc(visual)}
-                ${segment.edited ? `<div><span class="pill pill-brand">已局部修改</span></div>` : ""}
+                ${segment.edited ? `<div><span class="pill pill-brand">已重绘</span></div>` : ""}
                 <div class="material-meta">${formatDuration(segment.durationSec)}</div>
                 ${
                   job.state === "succeeded" && segment.renderedFile && videoEditReady
-                    ? `<button class="btn btn-ghost btn-sm segment-edit-btn mt-8" type="button" data-seg="${esc(segment.index)}" ${job.edit?.status === "running" ? "disabled" : ""}>${icon("wand", 14)} 局部修改</button>`
+                    ? `<button class="btn btn-ghost btn-sm segment-edit-btn mt-8" type="button" data-seg="${esc(segment.index)}" ${job.edit?.status === "running" ? "disabled" : ""}>${icon("wand", 14)} 编辑分镜</button>`
                     : ""
                 }
               </div>
@@ -1606,6 +1617,110 @@ function scriptSectionHtml(job) {
       </div>
     </div>
   </section>`;
+}
+
+function bgmCardHtml(job) {
+  const bgm = job.bgm;
+  const volume = Math.round((Number(bgm?.volume) || 0.2) * 100);
+  return `<section class="card mt-24" id="bgm-card">
+    <div class="card-head">
+      <div><div class="card-title">背景音乐 <span class="optional">可选</span></div><div class="card-sub">上传后自动循环/裁剪到成片时长，与人声混合，不改变画面</div></div>
+      ${bgm ? `<span class="pill pill-success">已添加</span>` : `<span class="pill pill-soft">未添加</span>`}
+    </div>
+    <div class="card-body">
+      ${
+        bgm
+          ? `<div class="bgm-current">
+              <audio controls preload="metadata" src="${attr(bgm.url)}"></audio>
+              <div class="hint">${esc(bgm.name)} · 音量 ${Math.round(bgm.volume * 100)}%</div>
+            </div>`
+          : `<p class="hint">适合在成片完成后添加；音乐超过片长会自动循环，不足片长会截断。请确认音乐商用授权。</p>`
+      }
+      <div class="field-row mt-12">
+        <div class="field">
+          <label for="bgm-file">选择音频</label>
+          <input class="input" id="bgm-file" type="file" accept=".mp3,.wav,.m4a,.aac,.ogg,audio/*" />
+          <span class="hint">支持 mp3 / wav / m4a / aac / ogg；单文件不超过上传上限</span>
+        </div>
+        <div class="field">
+          <label for="bgm-volume">音乐音量 <span id="bgm-volume-value">${volume}%</span></label>
+          <input class="range" id="bgm-volume" type="range" min="0" max="100" step="5" value="${volume}" />
+          <span class="hint">相对于人声的音量，建议 15%–30%</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn btn-primary btn-sm" id="bgm-apply" type="button">${icon("music", 15)} ${bgm ? "更新背景音乐" : "上传并混入"}</button>
+        ${bgm ? `<button class="btn btn-ghost btn-sm" id="bgm-remove" type="button">移除背景音乐</button>` : ""}
+      </div>
+      <div class="hint mt-8" id="bgm-status"></div>
+    </div>
+  </section>`;
+}
+
+async function uploadBgmFile(file) {
+  const form = new FormData();
+  form.append("file", file);
+  let response;
+  try {
+    response = await fetch("/api/bgm", { method: "POST", body: form });
+  } catch (error) {
+    throw new Error(error instanceof Error ? `上传失败：${error.message}` : "上传失败");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data?.error?.message ?? data?.message ?? `上传失败（HTTP ${response.status}）`);
+  }
+  return data.bgm;
+}
+
+async function applyBackgroundMusic(job) {
+  const input = document.getElementById("bgm-file");
+  const file = input?.files?.[0];
+  if (!file && !job.bgm) {
+    toast("请先选择要添加的音频文件", "error");
+    return;
+  }
+  const volume = Math.max(0, Math.min(100, Number(document.getElementById("bgm-volume")?.value ?? 20))) / 100;
+  const button = document.getElementById("bgm-apply");
+  const status = document.getElementById("bgm-status");
+  if (button) {
+    button.disabled = true;
+    button.innerHTML = `<span class="spinner"></span> 处理中…`;
+  }
+  if (status) status.textContent = "正在上传并混入背景音乐，长视频可能需要一会儿…";
+  try {
+    const bgm = file ? await uploadBgmFile(file) : job.bgm;
+    if (!bgm) throw new Error("请先选择要添加的音频文件");
+    const updated = await api(`/api/videos/${job.id}/bgm`, {
+      method: "POST",
+      body: { bgmId: bgm.id, name: bgm.name, volume },
+    });
+    state.job = updated;
+    renderJobView();
+    toast(file ? "背景音乐已添加" : "背景音乐音量已更新", "success");
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = `${icon("music", 15)} ${job.bgm ? "更新背景音乐" : "上传并混入"}`;
+    }
+    toast(error.message, "error");
+  }
+}
+
+async function removeBackgroundMusic(job) {
+  if (!window.confirm("移除背景音乐并恢复添加前的成片？")) return;
+  const button = document.getElementById("bgm-remove");
+  if (button) button.disabled = true;
+  try {
+    const updated = await api(`/api/videos/${job.id}/bgm`, { method: "DELETE" });
+    state.job = updated;
+    renderJobView();
+    toast("背景音乐已移除", "success");
+  } catch (error) {
+    if (button) button.disabled = false;
+    toast(error.message, "error");
+  }
 }
 
 function warningsHtml(job) {
@@ -1682,12 +1797,23 @@ function renderJobView() {
       </div>
     </div>
     ${scriptSectionHtml(job)}
+    ${succeeded ? bgmCardHtml(job) : ""}
     ${succeeded ? segmentEditDialogHtml() : ""}`;
 
   document.querySelectorAll(".segment-edit-btn").forEach((button) => {
     button.addEventListener("click", () => {
       openSegmentEdit(job, Number(button.dataset.seg));
     });
+  });
+  document.getElementById("bgm-volume")?.addEventListener("input", (event) => {
+    const label = document.getElementById("bgm-volume-value");
+    if (label) label.textContent = `${event.target.value}%`;
+  });
+  document.getElementById("bgm-apply")?.addEventListener("click", () => {
+    void applyBackgroundMusic(job);
+  });
+  document.getElementById("bgm-remove")?.addEventListener("click", () => {
+    void removeBackgroundMusic(job);
   });
   document.getElementById("close-segment-edit-dialog")?.addEventListener("click", closeSegmentEdit);
   document.getElementById("cancel-segment-edit")?.addEventListener("click", closeSegmentEdit);
@@ -1726,8 +1852,14 @@ function openSegmentEdit(job, index) {
   if (!segment || !dialog) return;
   document.getElementById("segment-edit-index").value = String(index);
   document.getElementById("segment-edit-prompt").value = "";
+  const shotPrompt = document.getElementById("segment-edit-shot-prompt");
+  if (shotPrompt) shotPrompt.value = segment.shotPrompt ?? "";
+  const shot = document.getElementById("segment-edit-shot");
+  if (shot) shot.value = segment.shot ?? "";
   const sub = document.getElementById("segment-edit-sub");
   if (sub) sub.textContent = `分镜 ${index} · ${segment.narration || "无旁白"}`;
+  const subtitle = document.getElementById("segment-edit-subtitle");
+  if (subtitle) subtitle.textContent = `字幕/配音：${segment.narration || "无"}（已烧录，重绘时保留）`;
   const error = document.getElementById("segment-edit-error");
   if (error) error.hidden = true;
   dialog.showModal();
@@ -1740,16 +1872,26 @@ function closeSegmentEdit() {
 
 async function submitSegmentEdit(job) {
   const index = Number(document.getElementById("segment-edit-index")?.value);
-  const prompt = document.getElementById("segment-edit-prompt")?.value.trim() ?? "";
+  const extra = document.getElementById("segment-edit-prompt")?.value.trim() ?? "";
+  const shotPrompt = document.getElementById("segment-edit-shot-prompt")?.value.trim() ?? "";
+  const shot = document.getElementById("segment-edit-shot")?.value.trim() ?? "";
   const error = document.getElementById("segment-edit-error");
   if (error) error.hidden = true;
-  if (!prompt) {
+  if (!extra && !shotPrompt && !shot) {
     if (error) {
-      error.textContent = "请填写要修改的内容";
+      error.textContent = "请填写画面提示词、景别/运镜或补充修改要求";
       error.hidden = false;
     }
     return;
   }
+  const prompt = [
+    extra,
+    shotPrompt ? `画面提示词：${shotPrompt}` : "",
+    shot ? `景别与运镜：${shot}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 2000);
   const button = document.getElementById("save-segment-edit");
   if (button) {
     button.disabled = true;
@@ -1758,13 +1900,18 @@ async function submitSegmentEdit(job) {
   try {
     const updated = await api(`/api/videos/${job.id}/edit`, {
       method: "POST",
-      body: { segmentIndex: index, prompt },
+      body: {
+        segmentIndex: index,
+        prompt,
+        ...(shotPrompt ? { shotPrompt } : {}),
+        ...(shot ? { shot } : {}),
+      },
     });
     state.job = updated;
     closeSegmentEdit();
     renderJobView();
     startEditPolling(job.id);
-    toast("已提交局部修改，正在重绘这一镜", "success");
+    toast("已提交重绘，正在处理这一镜", "success");
   } catch (err) {
     if (error) {
       error.textContent = err.message;
@@ -1772,7 +1919,7 @@ async function submitSegmentEdit(job) {
     }
     if (button) {
       button.disabled = false;
-      button.innerHTML = `${icon("wand", 15)} 开始修改`;
+      button.innerHTML = `${icon("wand", 15)} 开始重绘`;
     }
   }
 }
@@ -1796,7 +1943,7 @@ async function pollEdit(id) {
     if (job.edit?.status === "running") {
       const status = document.getElementById("segment-edit-status");
       if (status) {
-        status.innerHTML = `${icon("wand", 15)}<span>正在局部修改分镜 ${esc(job.edit.segmentIndex)}：${esc(job.edit.prompt)}。完成后成片和播放器会自动刷新，请不要关闭页面。</span>`;
+        status.innerHTML = `${icon("wand", 15)}<span>正在重绘分镜 ${esc(job.edit.segmentIndex)}：${esc((job.edit.shotPrompt ?? job.edit.prompt).slice(0, 80))}。完成后成片和播放器会自动刷新，请不要关闭页面。</span>`;
       }
       return;
     }
@@ -1804,8 +1951,8 @@ async function pollEdit(id) {
     state.editTimer = null;
     renderJobView();
     void refreshJobBadge();
-    if (job.edit?.status === "succeeded") toast("局部修改完成，成片已重新拼接", "success");
-    else if (job.edit?.status === "failed") toast(job.edit.error || "局部修改失败", "error");
+    if (job.edit?.status === "succeeded") toast("重绘完成，成片已重新拼接", "success");
+    else if (job.edit?.status === "failed") toast(job.edit.error || "重绘失败", "error");
   } catch (err) {
     clearInterval(state.editTimer);
     state.editTimer = null;
