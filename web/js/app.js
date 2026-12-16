@@ -132,6 +132,7 @@ const state = {
   douyin: null,
   publishes: [],
   scriptPreview: null,
+  scriptChat: null,
   previewStale: false,
   createDialogue: false,
   createTopic: "",
@@ -826,6 +827,122 @@ function renderCreationReview(review) {
   </div>`;
 }
 
+function ensureScriptChat() {
+  if (!state.scriptChat) state.scriptChat = { messages: [], draft: "", pending: false };
+  return state.scriptChat;
+}
+
+function renderScriptChat(script) {
+  const chat = ensureScriptChat();
+  const offline = script?.provider === "offline";
+  const messages = chat.messages
+    .map(
+      (message, index) => `<div class="chat-msg chat-${esc(message.role)}">
+        <div class="chat-text">${esc(message.text)}</div>
+        ${
+          message.role === "assistant" && message.script
+            ? `<button class="btn btn-ghost btn-sm" type="button" data-chat-apply="${index}">${icon("wand", 14)} 应用这份分镜</button>`
+            : ""
+        }
+      </div>`,
+    )
+    .join("");
+  return `<div class="chat-block" id="script-chat">
+    <div class="chat-head">
+      <div>
+        <strong>AI 优化分镜</strong>
+        <p class="hint">会把当前主题、剧本、分镜和品控结果一起发给脚本大模型；可以按品控建议修改，也可以直接说想怎么改。</p>
+      </div>
+    </div>
+    ${
+      offline
+        ? `<p class="chat-empty">当前脚本来自离线模板。到「设置 → 脚本」配置脚本大模型后，就可以在对话里直接优化分镜。</p>`
+        : messages
+          ? `<div class="chat-log">${messages}</div>`
+          : `<p class="chat-empty">例如：「品控分数太低了，帮我加强开头钩子和结尾，不要改成别的故事」</p>`
+    }
+    <form class="chat-form" id="chat-form">
+      <textarea class="input" id="chat-input" rows="2" maxlength="2000" placeholder="告诉助手你想怎么改分镜…" ${chat.pending || offline ? "disabled" : ""}>${esc(chat.draft)}</textarea>
+      <button class="btn btn-primary" type="submit" ${chat.pending || offline ? "disabled" : ""}>${icon("send", 15)} ${chat.pending ? "优化中…" : "发送"}</button>
+    </form>
+  </div>`;
+}
+
+function bindScriptChat(root) {
+  const chat = ensureScriptChat();
+  const input = root.querySelector("#chat-input");
+  input?.addEventListener("input", () => {
+    chat.draft = input.value;
+  });
+  root.querySelector("#chat-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void sendScriptChat();
+  });
+  root.querySelectorAll("[data-chat-apply]").forEach((button) => {
+    button.addEventListener("click", () => applyScriptChat(Number(button.dataset.chatApply)));
+  });
+  const log = root.querySelector("#chat-log");
+  if (log) log.scrollTop = log.scrollHeight;
+}
+
+async function sendScriptChat() {
+  const preview = state.scriptPreview;
+  const chat = ensureScriptChat();
+  if (!preview?.script || chat.pending) return;
+  const input = document.getElementById("chat-input");
+  const text = (input?.value ?? chat.draft).trim();
+  if (!text) return;
+  chat.draft = "";
+  chat.messages.push({ role: "user", text });
+  chat.pending = true;
+  renderPreview(preview);
+  try {
+    const values = readCreateForm();
+    const data = await api("/api/scripts/refine", {
+      method: "POST",
+      body: {
+        topic: preview.topic,
+        story: preview.story || values.story || undefined,
+        script: preview.script,
+        settings: {
+          durationMode: preview.durationMode ?? "fixed",
+          targetDurationSec: Number(preview.targetDurationSec ?? 15),
+          segmentsMode: preview.segmentsMode ?? "fixed",
+          maxSegments: Number(preview.maxSegments ?? preview.script.segments.length),
+          visualStyle: preview.visualStyle,
+          dialogue: preview.script.mode === "dialogue",
+        },
+        cast: preview.cast ?? [],
+        messages: chat.messages.map((message) => ({ role: message.role, content: message.text })),
+      },
+    });
+    chat.messages.push({
+      role: "assistant",
+      text: data.reply,
+      ...(data.script ? { script: data.script } : {}),
+      ...(data.review ? { review: data.review } : {}),
+    });
+  } catch (error) {
+    toast(error.message, "error");
+  } finally {
+    chat.pending = false;
+    renderPreview(preview);
+  }
+}
+
+function applyScriptChat(index) {
+  const preview = state.scriptPreview;
+  const message = ensureScriptChat().messages[index];
+  if (!preview?.script || !message?.script) return;
+  preview.script = message.script;
+  if (message.review) preview.review = message.review;
+  preview.edited = true;
+  preview.estimatedDurationSec = message.script.estimatedDurationSec;
+  refreshPreviewDurations();
+  renderPreview(preview);
+  toast("已应用优化后的分镜", "success");
+}
+
 function renderPreview(data) {
   const body = document.getElementById("preview-body");
   const pill = document.getElementById("preview-provider");
@@ -885,8 +1002,10 @@ function renderPreview(data) {
       )
       .join("")}
     ${renderCreationReview(data.review)}
-    <p class="fineprint">标题、摘要、旁白/台词、场景、镜头和画面关键词都可以直接改；点「开始生成视频」会按改后的脚本成片，不再重新生成剧本。修改后这里显示的品控评分仍是原生成结果。</p>
+    ${renderScriptChat(script)}
+    <p class="fineprint">标题、摘要、旁白/台词、场景、镜头和画面关键词都可以直接改；点「开始生成视频」会按改后的脚本成片，不再重新生成剧本。手工修改后品控评分不会自动更新，从对话应用优化分镜时会重新计算。</p>
   </div>`;
+  bindScriptChat(body);
 }
 
 /** 把预览里的手工修改同步回 state，生成视频时随任务一起提交。 */
@@ -1352,9 +1471,11 @@ async function previewScript() {
         ...(values.dialogue ? { dialogue: true } : {}),
       },
     });
+    state.scriptChat = { messages: [], draft: "", pending: false };
     state.scriptPreview = {
       ...data,
       topic: values.topic,
+      story: values.story,
       durationMode: values.durationAuto ? "auto" : "fixed",
       segmentsMode: values.segmentsAuto ? "auto" : "fixed",
       visualStyle: values.visualStyle,

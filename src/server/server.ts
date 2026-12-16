@@ -14,6 +14,7 @@ import type {
   DouyinH5Share,
   DouyinToken,
   JobOptions,
+  Script,
   ScriptProviderName,
   TtsProviderName,
 } from "../types.js";
@@ -24,6 +25,7 @@ import { isVideoStyleId } from "../video-style.js";
 import { MaterialLibrary, materialType } from "../materials/library.js";
 import { materialTagPool } from "../materials/match.js";
 import { ensureDir, isInside, sanitizeFilename, sha256, shortId } from "../util/fs.js";
+import { truncate } from "../util/text.js";
 import { bgmContentType, bgmExtension, bgmFilePath, isBgmId, saveBgm } from "../bgm.js";
 import { probeMedia } from "../media/ffmpeg.js";
 import {
@@ -41,6 +43,7 @@ import { STORY_MAX_LENGTH, ensureMediaTools, preflightScript, preflightVideoJob 
 import { reviewCreation } from "../creation/review.js";
 import { createScriptProvider } from "../script/index.js";
 import { normalizeDraftScript } from "../script/draft.js";
+import { refineScriptWithModel, type RefineChatMessage, type RefineSettings } from "../script/refine.js";
 import { fetchScriptModels } from "../script/models.js";
 import { AIRONGCE_IMAGE_BASE_URL, fetchImageModels } from "../imagegen/models.js";
 import { createTtsProvider } from "../tts/index.js";
@@ -872,6 +875,7 @@ function apiIndex(config: AppConfig): Record<string, unknown> {
       videoPoster: "GET /api/videos/:id/poster",
       subtitles: "GET /api/videos/:id/subtitles",
       generateScript: "POST /api/scripts/generate {topic, story?, castIds?, visualStyle?, durationMode?: \"auto\"|\"fixed\", segmentsMode?: \"auto\"|\"fixed\"}",
+      refineScript: "POST /api/scripts/refine {topic, story?, script, settings, cast?, messages}",
       listCast: "GET /api/cast",
       createCast: "POST /api/cast (multipart: kind, name, description?, file?)",
       updateCast: "PATCH /api/cast/:id {name?, description?, kind?}",
@@ -955,7 +959,7 @@ function requiredPermission(method: string, pathname: string): MenuPermission | 
   if (pathname.startsWith("/api/settings/")) return "settings";
   if (pathname === "/api/materials" || pathname.startsWith("/api/materials/")) return "materials";
   if (pathname === "/api/cast" || pathname.startsWith("/api/cast/")) return "cast";
-  if (pathname === "/api/scripts/generate") return "create";
+  if (pathname === "/api/scripts/generate" || pathname === "/api/scripts/refine") return "create";
   if (pathname === "/api/videos") return method === "POST" ? "create" : "jobs";
   if (pathname.startsWith("/api/videos/") && pathname.endsWith("/publish")) return "publish";
   if (pathname.startsWith("/api/videos/") && pathname.endsWith("/douyin/miniapp")) return "publish";
@@ -1653,6 +1657,132 @@ async function handleSettingsTest(
   throw new AppError("kind 只能是 script、tts、imagegen、videogen 或 douyin", {
     code: "INVALID_OPTIONS",
     status: 400,
+  });
+}
+
+function parseRefineMessages(value: unknown): RefineChatMessage[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new AppError("请先输入要告诉分镜助手的内容", { code: "INVALID_OPTIONS", status: 400 });
+  }
+  const messages: RefineChatMessage[] = [];
+  for (const raw of value.slice(-12)) {
+    if (typeof raw !== "object" || raw === null) {
+      throw new AppError("对话消息格式不正确", { code: "INVALID_OPTIONS", status: 400 });
+    }
+    const item = raw as Record<string, unknown>;
+    if (item.role !== "user" && item.role !== "assistant") {
+      throw new AppError("对话消息角色只支持 user 或 assistant", { code: "INVALID_OPTIONS", status: 400 });
+    }
+    if (typeof item.content !== "string" || !item.content.trim()) {
+      throw new AppError("对话消息不能为空", { code: "INVALID_OPTIONS", status: 400 });
+    }
+    messages.push({
+      role: item.role,
+      content: truncate(item.content.trim(), 2_000),
+    });
+  }
+  if (!messages.some((message) => message.role === "user")) {
+    throw new AppError("请先输入要告诉分镜助手的内容", { code: "INVALID_OPTIONS", status: 400 });
+  }
+  return messages;
+}
+
+function parseRefineSettings(
+  value: unknown,
+  script: Script,
+  config: AppConfig,
+): RefineSettings {
+  const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const durationMode = raw.durationMode === "auto" ? "auto" : "fixed";
+  let targetDurationSec = script.estimatedDurationSec ?? config.script.targetDurationSec;
+  if (durationMode === "fixed") {
+    const parsed = optionalNumber(raw, "targetDurationSec", "目标时长");
+    if (parsed !== undefined) {
+      if (parsed < 5 || parsed > 600) {
+        throw new AppError("目标时长必须在 5 到 600 秒之间", { code: "INVALID_OPTIONS", status: 400 });
+      }
+      targetDurationSec = parsed;
+    }
+  }
+  const segmentsMode = raw.segmentsMode === "auto" ? "auto" : "fixed";
+  const maxSegments = segmentsMode === "auto"
+    ? AUTO_SEGMENTS_MAX
+    : (optionalNumber(raw, "maxSegments", "分镜数量") ?? script.segments.length);
+  if (maxSegments < 1 || maxSegments > 20) {
+    throw new AppError("分镜数量必须在 1 到 20 之间（1 表示一镜到底）", { code: "INVALID_OPTIONS", status: 400 });
+  }
+  return {
+    durationMode,
+    targetDurationSec,
+    segmentsMode,
+    maxSegments,
+    ...(typeof raw.visualStyle === "string" ? { visualStyle: raw.visualStyle } : {}),
+    ...(raw.dialogue === true ? { dialogue: true } : {}),
+  };
+}
+
+function parseRefineCast(value: unknown): Array<{ name: string; kind?: string; imageFile?: string | null }> {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+    .map((item) => ({
+      name: typeof item.name === "string" ? item.name.trim() : "",
+      ...(typeof item.kind === "string" ? { kind: item.kind } : {}),
+      ...(typeof item.imageFile === "string" || item.imageFile === null ? { imageFile: item.imageFile } : {}),
+    }))
+    .filter((item) => item.name)
+    .slice(0, 30);
+}
+
+async function handleRefineScript(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  ctx: ServerContext,
+): Promise<void> {
+  const body = await readJsonBody(req);
+  const topic = requireTopic(body.topic);
+  const story = optionalStory(body);
+  const script = withEstimatedDurations(normalizeDraftScript(body.script), ctx.config.tts.rate);
+  const messages = parseRefineMessages(body.messages);
+  const settings = parseRefineSettings(body.settings, script, ctx.config);
+  const cast = parseRefineCast(body.cast);
+  const targetDurationSec =
+    settings.durationMode === "auto"
+      ? (script.estimatedDurationSec ?? ctx.config.script.targetDurationSec)
+      : (settings.targetDurationSec ?? ctx.config.script.targetDurationSec);
+  const review = reviewCreation({
+    topic,
+    story,
+    targetDurationSec,
+    segments: script.segments,
+    cast,
+  });
+  const result = await refineScriptWithModel({
+    config: ctx.config.script,
+    logger: ctx.logger,
+    context: { topic, story, script, review, settings },
+    messages,
+    ttsRate: ctx.config.tts.rate,
+    signal: AbortSignal.timeout(Math.min(ctx.config.script.timeoutMs, 120_000)),
+  });
+  if (!result.script) {
+    sendJson(res, 200, { reply: result.reply });
+    return;
+  }
+  const refined = withEstimatedDurations(result.script, ctx.config.tts.rate);
+  sendJson(res, 200, {
+    reply: result.reply,
+    script: refined,
+    review: reviewCreation({
+      topic,
+      story,
+      targetDurationSec:
+        settings.durationMode === "auto"
+          ? (refined.estimatedDurationSec ?? targetDurationSec)
+          : targetDurationSec,
+      segments: refined.segments,
+      cast,
+    }),
   });
 }
 
@@ -2469,6 +2599,11 @@ async function handleRequest(
 
   if (pathname === "/api/scripts/generate" && method === "POST") {
     await handleGenerateScript(req, res, ctx);
+    return;
+  }
+
+  if (pathname === "/api/scripts/refine" && method === "POST") {
+    await handleRefineScript(req, res, ctx);
     return;
   }
 

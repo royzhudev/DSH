@@ -5,7 +5,8 @@ import test from "node:test";
 
 /** 截取一个顶层 async function 的函数体，防止跨页面的事件绑定混进来。 */
 function functionBody(source: string, name: string): string {
-  const start = source.indexOf(`async function ${name}(`);
+  let start = source.indexOf(`async function ${name}(`);
+  if (start === -1) start = source.indexOf(`function ${name}(`);
   assert.notEqual(start, -1, `找不到函数 ${name}`);
   const brace = source.indexOf("{", start);
   let depth = 0;
@@ -53,4 +54,21 @@ test("创作页目标时长：15 秒默认选中，包含自动和 5/90/120 秒"
   const styles = await fs.readFile(path.join(process.cwd(), "web/styles.css"), "utf8");
   assert.match(styles, /\.segmented button\.active\s*\{[^}]*background:\s*var\(--brand\)/s);
   assert.match(styles, /\.seg-duration\s*\{/);
+});
+
+test("创作页品控下方有 AI 对话优化框，并带上当前脚本与品控", async () => {
+  const source = await fs.readFile(path.join(process.cwd(), "web/js/app.js"), "utf8");
+  const preview = functionBody(source, "renderPreview");
+  assert.match(preview, /renderCreationReview\(data\.review\)[\s\S]*renderScriptChat\(script\)/);
+  const chat = functionBody(source, "renderScriptChat");
+  assert.match(chat, /AI 优化分镜/);
+  assert.match(chat, /当前主题、剧本、分镜和品控/);
+  assert.match(chat, /data-chat-apply/);
+  const send = functionBody(source, "sendScriptChat");
+  assert.match(send, /\/api\/scripts\/refine/);
+  assert.match(send, /script: preview\.script/);
+  assert.match(send, /messages: chat\.messages/);
+  const apply = functionBody(source, "applyScriptChat");
+  assert.match(apply, /preview\.script = message\.script/);
+  assert.match(apply, /renderPreview\(preview\)/);
 });
