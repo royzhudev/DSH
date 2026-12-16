@@ -466,6 +466,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       availableTags: materialTagPool(materials),
       ...(story ? { story } : {}),
       ...(options.dialogue ? { dialogue: true } : {}),
+      ...(options.visualStyle ? { visualStyle: options.visualStyle } : {}),
       ...(cast.length > 0 ? { cast: castPromptInput(cast) } : {}),
     };
     let script;

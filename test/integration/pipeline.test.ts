@@ -664,6 +664,10 @@ test(
       });
       assert.equal(ttsCalls, 0, "关闭配音后不应调用 TTS");
       assert.ok(prompts.every((prompt) => prompt.includes("2D 动漫")), "画面提示词应带上创作页选择的风格");
+      assert.ok(
+        prompts.every((prompt) => prompt.indexOf("2D 动漫") < prompt.indexOf("场景：")),
+        "画风应在场景/镜头之前出现，避免长提示词截断或模型忽略",
+      );
       assert.ok(prompts.length >= 2);
       assert.ok(prompts.every((prompt) => prompt.includes("同期声")), "画面提示词应要求模型生成同期声");
       assert.ok(audioRequests.every(Boolean), "关闭配音时应要求画面模型生成音轨");

@@ -239,6 +239,46 @@ test("OpenAI 兼容脚本供应商解析模型返回的 JSON", async () => {
   assert.equal(script.segments.length, 2);
 });
 
+test("脚本提示词：创作页选择的画面风格会约束所有分镜", async () => {
+  const settings: ScriptSettings = {
+    ...DEFAULT_CONFIG.script,
+    provider: "openai",
+    apiKey: "sk-test",
+    baseUrl: "https://example.test/v1",
+  };
+  let userPrompt = "";
+  const fakeFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as {
+      messages?: Array<{ role?: string; content?: string }>;
+    };
+    userPrompt = body.messages?.find((message) => message.role === "user")?.content ?? "";
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content:
+                '{"title":"国风测试","segments":[{"narration":"第一段。","keywords":["测试"],"scene":"宫殿","shot":"中景"}]}',
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  const provider = new OpenAiScriptProvider({
+    config: settings,
+    logger: silentLogger,
+    fetchImpl: fakeFetch,
+  });
+  await provider.generate({ ...BASE_REQUEST, visualStyle: "2d-anime" });
+  assert.match(userPrompt, /全片画面风格/);
+  assert.match(userPrompt, /2D 动漫风格/);
+  assert.match(userPrompt, /所有分镜必须统一/);
+  assert.match(userPrompt, /不要在场景里写与画风冲突/);
+});
+
 test("normalizeScript 丢掉内容完全相同的分镜，避免同一个镜头反复播放", () => {
   const script = normalizeScript(
     {
