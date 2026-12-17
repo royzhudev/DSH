@@ -821,6 +821,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     request: VideoGenRequest,
     outputDir: string,
     signal?: AbortSignal,
+    onTask?: (id:string)=>Promise<void>,
   ): Promise<GeneratedClip> {
     const composed = this.withTimeout(signal);
     if (composed.aborted) throw abortReason(composed);
@@ -930,6 +931,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
           status: 502,
         });
       }
+      await onTask?.(taskId);
       const videoUrl = await this.waitForVideoUrl(taskId, composed);
       return await this.collect(videoUrl, outputDir, composed);
     } catch (error) {

@@ -64,7 +64,7 @@ export class EmailCodeStore {
   private readonly ipHourlyLimit: number;
   private readonly ipBuckets = new Map<string, IpBucket>();
   private readonly logger: Logger;
-  private secret = Buffer.alloc(0);
+  private secret: Buffer = Buffer.alloc(0);
   private loaded = false;
   private loadPromise?: Promise<void>;
   private queue: Promise<unknown> = Promise.resolve();

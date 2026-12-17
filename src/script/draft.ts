@@ -11,7 +11,7 @@ import type { DialogueLine, Script, ScriptSegment } from "../types.js";
 
 const MAX_TITLE = 80;
 const MAX_SUMMARY = 300;
-const MAX_SEGMENTS = 20;
+const MAX_SEGMENTS = 120;
 const MAX_NARRATION = 800;
 const MAX_LINE_TEXT = 300;
 const MAX_SPEAKER = 24;
@@ -87,6 +87,7 @@ function normalizeSegment(raw: unknown, index: number): ScriptSegment {
   const durationHintSec = segment.durationHintSec;
   return {
     id: index + 1,
+    ...(typeof segment.boardId==="string"&&/^[a-zA-Z0-9]{1,80}$/.test(segment.boardId)?{boardId:segment.boardId}:{}),
     narration: narration ?? lines.map((line) => `${line.speaker}：${line.text}`).join(""),
     keywords,
     ...(typeof durationHintSec === "number" && Number.isFinite(durationHintSec) && durationHintSec > 0

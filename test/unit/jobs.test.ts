@@ -60,7 +60,7 @@ test("任务选项：一镜到底允许 1 个分镜，0 个仍拒绝", async () 
   assert.doesNotThrow(() => validateOptions({ maxSegments: 1 }, config));
   assert.doesNotThrow(() => validateOptions({ maxSegments: 20 }, config));
   assert.throws(() => validateOptions({ maxSegments: 0 }, config), /分镜数量/);
-  assert.throws(() => validateOptions({ maxSegments: 21 }, config), /分镜数量/);
+  assert.throws(() => validateOptions({ maxSegments: 121 }, config), /分镜数量/);
 });
 
 test("任务选项：自动时长跳过固定秒数校验，不覆盖设置里的目标", async () => {

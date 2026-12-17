@@ -4,13 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#121425" />
-    <title>视频创作智能体 · AI 视频工作台</title>
+    <title>融策 AI STUDIO 3.1 · 视频创作智能体</title>
     <meta
       name="description"
       content="输入主题，自动生成脚本、匹配素材或 AI 画面、合成配音与字幕，并剪辑为竖屏成片。"
     />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css?v=20261119" />
+    <link rel="stylesheet" href="/styles.css?v=20261217-v31" />
   </head>
   <body class="auth-locked">
     <div class="auth-screen" id="auth-screen">
@@ -19,14 +19,14 @@
 
     <div class="app-shell" id="app-shell">
       <aside class="sidebar">
-        <a class="brand" href="#/create" aria-label="视频创作智能体首页">
+        <a class="brand" href="#/create" aria-label="融策 AI STUDIO 3.1首页">
           <span class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
               <path d="M8 5.5v13l10-6.5-10-6.5Z" fill="currentColor" />
             </svg>
           </span>
           <span class="brand-text">
-            <strong>视频创作智能体</strong>
+            <strong>融策 AI STUDIO 3.1</strong>
             <small>AI VIDEO STUDIO</small>
           </span>
         </a>
@@ -35,6 +35,10 @@
           <a href="#/create" data-nav="create">
             <span class="nav-icon" data-icon="spark"></span>
             <span>创作</span>
+          </a>
+          <a href="#/projects" data-nav="projects">
+            <span class="nav-icon" data-icon="film"></span>
+            <span>项目中心</span>
           </a>
           <a href="#/jobs" data-nav="jobs">
             <span class="nav-icon" data-icon="layers"></span>
@@ -52,6 +56,9 @@
           <a href="#/publish" data-nav="publish">
             <span class="nav-icon" data-icon="send"></span>
             <span>发布</span>
+          </a>
+          <a href="#/operations" data-nav="operations" hidden>
+            <span class="nav-icon" data-icon="layers"></span><span>运营后台</span>
           </a>
           <a href="#/settings" data-nav="settings">
             <span class="nav-icon" data-icon="sliders"></span>
@@ -100,6 +107,6 @@
     </div>
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
-    <script type="module" src="/js/app.js?v=20261119"></script>
+    <script type="module" src="/js/app.js?v=20261217-v31"></script>
   </body>
 </html>

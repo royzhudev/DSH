@@ -34,7 +34,7 @@ test("网页渲染：素材库和发布页不混入其他页面的事件绑定",
 test("创作页分镜数量包含 7–10 个分镜选项和自动", async () => {
   const source = await fs.readFile(path.join(process.cwd(), "web/js/app.js"), "utf8");
   const create = functionBody(source, "renderCreate");
-  assert.match(create, /\[1, 3, 4, 5, 6, 7, 8, 9, 10, Number\(settings\.script\.maxSegments\) \|\| 6\]/);
+  assert.match(create, /\[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 24, 28, 32, 44, 60, 90, 100, 120, Number\(settings\.script\.maxSegments\) \|\| 6\]/);
   assert.match(create, /<option value="auto">自动（按剧情决定，最多 \$\{AUTO_SEGMENTS_MAX\} 个）<\/option>/);
   assert.match(source, /segmentsAuto: document\.getElementById\("segments"\)\?\.value === "auto"/);
   assert.match(source, /segmentsMode: "auto"/);
@@ -69,7 +69,7 @@ test("创作页品控下方有 AI 对话优化框，并带上当前脚本与品�
   assert.match(send, /script: preview\.script/);
   assert.match(send, /messages: chat\.messages/);
   const apply = functionBody(source, "applyScriptChat");
-  assert.match(apply, /preview\.script = message\.script/);
+  assert.match(apply, /preview\.script = structuredClone\(message\.script\)/);
   assert.match(apply, /renderPreview\(preview\)/);
 });
 
@@ -79,4 +79,59 @@ test("创作页画面风格覆盖真人、2D、3D、定格并显示内置数量"
   assert.match(source, /内置 \$\{videoStyles\.length\} 种/);
   assert.match(source, /覆盖真人 \/ 2D \/ 3D \/ 定格/);
 
+});
+
+test("导演助手按次传递改稿，场记反馈不覆盖原稿，取消时不请求", async () => {
+  const source = await fs.readFile(path.join(process.cwd(), "web/js/app.js"), "utf8");
+  const script = { title: "原稿", segments: [{}] };
+  const chat = { pending: false, messages: [] as Array<{script?:unknown}> };
+  const state = { route:{name:"create"}, scriptChat:chat, scriptPreview:{script},
+    settings:{script:{apiKeySet:true}} };
+  const calls:string[] = [];
+  const api = async (_url:string, options:{body:{script:typeof script}}) => {
+    calls.push(options.body.script.title);
+    return { reply:"完成", script:{...script,title:"稿"+calls.length} };
+  };
+  const run = new Function("state","ensureScriptChat","api","renderPreview","document","confirm",
+    "return (async()=>{"+functionBody(source,"runTeam")+"})()");
+  const invoke = (allow:boolean) => run(state,()=>chat,api,()=>{}, {getElementById:()=>null},()=>allow);
+  await invoke(false);
+  assert.equal(calls.length,0);
+  await invoke(true);
+  assert.deepEqual(calls,["原稿","稿1","稿2"]);
+  assert.equal(chat.messages.filter(m=>m.script).length,2);
+  assert.equal(chat.pending,false);
+  assert.equal(state.scriptPreview.script.title,"原稿");
+});
+
+test("30 集由浏览器一次提交，丢失响应后重试复用请求编号",async()=>{
+  const source=await fs.readFile("web/js/app.js","utf8");
+  const fields:Record<string,any>={};
+  const document={getElementById(id:string){
+    return fields[id]??={dataset:{},value:"",isConnected:true,closest:()=>({querySelectorAll:()=>[]}),
+      add(){},append(){},replaceChildren(){}};
+  }};
+  const get=document.getElementById;
+  get("batch-count").value="30";get("episode-no").value="1";get("series-title").value="海上";
+  get("drama-plan").value=Array(30).fill("新剧情").join("\n");
+  get("episode-reserve").value="5";get("project-budget").value="149";
+  const calls:any[]=[];
+  const api=async(url:string,opts:any)=>{
+    if(!opts)return {jobs:[]};
+    calls.push([url,opts.body]);
+    if(calls.length===1)throw Error("断线");
+    return {series:"海上"};
+  };
+  const location={hash:""};
+  new Function("document","api","state","ensureSettings","readCreateForm","confirm","location",functionBody(source,"bindDrama"))(
+    document,api,{},()=>({script:{apiKeySet:true},tts:{}}),()=>({videoGenEnabled:true,maxSegments:3}),()=>true,location);
+  await get("run-drama").onclick();
+  assert.equal(calls.length,0);
+  get("project-budget").value="150";
+  await get("run-drama").onclick();await get("run-drama").onclick();
+  assert.equal(calls.length,2,get("drama-status").textContent);
+  assert.equal(calls[0][0],"/api/projects");
+  assert.equal(calls[0][1].items.length,30);
+  assert.equal(calls[0][1].requestId,calls[1][1].requestId);
+  assert.equal(location.hash,"#/projects");
 });

@@ -53,6 +53,7 @@ export async function masterVoiceTrack(
     "1",
     "-c:a",
     "libmp3lame",
+    "-sample_fmt", "s16p",
     "-b:a",
     "64k",
     outputFile,
