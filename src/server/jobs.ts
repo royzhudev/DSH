@@ -1,3 +1,4 @@
+import {archiveVideo} from "./studio.js";
 import fs from "node:fs";
 import path from "node:path";
 import fsp from "node:fs/promises";
@@ -47,6 +48,9 @@ export interface JobManagerOptions {
   configFor?: (userId: string) => AppConfig | undefined;
   /** 服务启动时先迁移旧数据再恢复任务，构造后由调用方触发 restorePersisted。 */
   skipRestore?: boolean;
+  concurrency?: number;
+  checkQuota?:(id:string,jobs:JobRecord[])=>void;
+  resolveConfig?: (userId:string)=>Promise<AppConfig>;
   /** 测试或自定义部署可注入画面生成器，用于非百炼渠道的分镜重绘。 */
   videoGenFactory?: (config: AppConfig, logger: Logger) => VideoGenProvider | null;
 }
@@ -93,6 +97,7 @@ export interface JobRecord {
 
 /** 写入任务目录的索引文件；成片和脚本等大字段仍以 result.json 为准。 */
 interface PersistedJob {
+  fingerprint?:string;
   version: 1;
   id: string;
   userId?: string;
@@ -148,8 +153,8 @@ export function validateOptions(options: JobOptions, config: AppConfig): void {
     }
   }
   if (!options.segmentsAuto && options.maxSegments !== undefined) {
-    if (!Number.isFinite(options.maxSegments) || options.maxSegments < 1 || options.maxSegments > 20) {
-      throw new AppError("分镜数量必须在 1 到 20 之间（1 表示一镜到底）", { code: "INVALID_OPTIONS", status: 400 });
+    if (!Number.isFinite(options.maxSegments) || options.maxSegments < 1 || options.maxSegments > 120) {
+      throw new AppError("分镜数量必须在 1 到 120 之间（1 表示一镜到底）", { code: "INVALID_OPTIONS", status: 400 });
     }
   }
   if (options.ttsProvider !== undefined && !TTS_PROVIDER_NAMES.includes(options.ttsProvider)) {
@@ -259,11 +264,57 @@ export function buildJobConfig(config: AppConfig, options: JobOptions): AppConfi
   return next;
 }
 
+// Persist a digest only. A queued request must not migrate to a different billing account.
+export function jobFingerprint(c:AppConfig){
+  return sha256(JSON.stringify([c.script,c.videoGen,c.tts,c.lipsync,c.video,c.subtitles],(k,v)=>
+    k==="fallbackToOffline"||k==="fallbackToMaterials"?undefined:v));
+}
 export class JobManager {
   private readonly jobs = new Map<string, JobRecord>();
   private readonly queue: string[] = [];
   private readonly persistQueue = new Map<string, Promise<void>>();
-  private draining = false;
+  private active = new Set<string>();
+  private lastUser = "";
+  private closed = false;
+  stop(){this.closed=true}
+  async recoverQueued(){
+    if(!this.options.resolveConfig)return;
+    for(const job of [...this.jobs.values()].sort((a,b)=>a.createdAt.localeCompare(b.createdAt))){
+      const interrupted=job.state==="failed"&&job.error==="服务重启，任务已中断，请先核对分镜记录再继续";
+      if((job.state!=="queued"&&!interrupted)||this.queue.includes(job.id))continue;
+      try{
+        const config=await this.options.resolveConfig(job.userId);
+        validateOptions(job.options,config);
+        const restored=buildJobConfig(config,job.options);
+        const meta=JSON.parse(fs.readFileSync(path.join(this.jobDir(job),"job.json"),"utf8"));
+        if(interrupted){
+          // Only replay a saved script with no billable narration or lip-sync.
+          // generateOnce reconciles existing video IDs and refuses unknown submissions.
+          if(meta.state!=="running"||!meta.fingerprint||meta.fingerprint!==jobFingerprint(restored)||
+             restored.lipsync.enabled||(restored.tts.enabled&&restored.tts.provider!=="silent"))continue;
+          const dir=this.jobDir(job);
+          if(!fs.existsSync(path.join(dir,"checkpoint-v2.json"))||!fs.existsSync(path.join(dir,"script.json")))continue;
+          job.options.script=JSON.parse(fs.readFileSync(path.join(dir,"script.json"),"utf8"));
+          job.state="queued";delete job.error;delete job.errorStage;delete job.finishedAt;
+          job.progress={stage:"script",percent:0,message:"正在核对断点"};
+        }
+        if(!meta.fingerprint||meta.fingerprint!==jobFingerprint(restored))throw new Error("配置变化");
+        job.config=restored;
+        this.queue.push(job.id);
+      }catch{
+        job.state="failed";job.error="恢复时账号或配置不可用，请核对";
+        await this.persistSafely(job);
+      }
+    }
+    this.drain();
+  }
+  private durable(record:JobRecord){
+    const dir=this.jobDir(record);
+    fs.mkdirSync(dir,{recursive:true});
+    const temp=path.join(dir,"job.pending");
+    fs.writeFileSync(temp,JSON.stringify(this.persistedMeta(record)),{mode:0o600,flush:true});
+    fs.renameSync(temp,path.join(dir,"job.json"));
+  }
 
   constructor(
     private readonly config: AppConfig,
@@ -287,6 +338,7 @@ export class JobManager {
   }
 
   create(userId: string, config: AppConfig, topic: string, jobOptions: JobOptions = {}, publicBaseUrl?: string): JobRecord {
+    this.options.checkQuota?.(userId,this.list(userId));
     validateOptions(jobOptions, config);
     const jobConfig = buildJobConfig(config, jobOptions);
     const id = createJobId();
@@ -301,13 +353,40 @@ export class JobManager {
       config: jobConfig,
       ...(publicBaseUrl ? { publicBaseUrl } : {}),
     };
+    this.durable(record);
     this.jobs.set(id, record);
     this.queue.push(id);
     this.logger.info(`任务入队：${id}（${topic}）`);
-    void this.persistSafely(record);
     setImmediate(() => {
       void this.drain();
     });
+    return record;
+  }
+
+  async resumeJob(id:string): Promise<JobRecord> {
+    const record=this.jobs.get(id);
+    if(!record || record.state!=="failed") throw new AppError("只能恢复已中断或失败的任务",{code:"JOB_NOT_FAILED",status:409});
+    this.options.checkQuota?.(record.userId,this.list(record.userId));
+    const file=path.join(record.config.outputDir,id,"script.json");
+    if(!fs.existsSync(path.join(this.jobDir(record),"checkpoint-v2.json"))) throw new AppError("旧任务没有分镜记录，为避免重复扣费已停止",{code:"NO_CHECKPOINT",status:409});
+    const raw=await fsp.readFile(file,"utf8").catch(()=>null);
+    if(!raw) throw new AppError("没有可恢复的脚本，请返回创作页",{code:"NO_SCRIPT",status:409});
+    if(this.jobs.get(id)!==record || record.state!=="failed") throw new AppError("该任务正在恢复",{code:"JOB_BUSY",status:409});
+    const restored=this.options.resolveConfig?await this.options.resolveConfig(record.userId):record.config;
+    const meta=JSON.parse(await fsp.readFile(path.join(this.jobDir(record),"job.json"),"utf8"));
+    if(meta.fingerprint&&meta.fingerprint!==jobFingerprint(buildJobConfig(restored,record.options)))
+      throw new AppError("请恢复原模型及密钥配置后再续作",{status:409});
+    if(record.state!=="failed")throw new AppError("该任务正在恢复",{status:409});
+    record.options.script=JSON.parse(raw);
+    record.config=buildJobConfig(restored,record.options);
+    record.state="queued";
+    delete record.error;
+    delete record.errorStage;
+    delete record.finishedAt;
+    record.progress={stage:"script",percent:0,message:"核对已保存的分镜"};
+    try{this.durable(record)}catch(error){record.state="failed";throw error}
+    this.queue.push(id);
+    setImmediate(()=>void this.drain());
     return record;
   }
 
@@ -476,6 +555,7 @@ export class JobManager {
       volume,
       logger: this.logger,
     });
+    await archiveVideo(result.videoPath);
     await fsp.rename(temp, result.videoPath);
     result.bgm = {
       id: bgmId,
@@ -510,6 +590,7 @@ export class JobManager {
         status: 409,
       });
     }
+    await archiveVideo(result.videoPath);
     await fsp.copyFile(backup, result.videoPath);
     await fsp.rm(backup, { force: true });
     delete result.bgm;
@@ -565,6 +646,7 @@ export class JobManager {
     } else {
       await fsp.rm(bgmBackup, { force: true });
     }
+    await archiveVideo(result.videoPath);
     await fsp.rename(tempFinal, result.videoPath);
     const posterFile = result.posterPath ?? path.join(jobDir, "poster.jpg");
     await extractPoster(result.videoPath, posterFile)
@@ -756,6 +838,7 @@ export class JobManager {
   private persistedMeta(record: JobRecord): PersistedJob {
     return {
       version: 1,
+      fingerprint:jobFingerprint(record.config),
       id: record.id,
       userId: record.userId,
       topic: record.topic,
@@ -855,6 +938,7 @@ export class JobManager {
         const dir = path.join(usersRoot, userDir.name, job.name);
         const record = this.readPersisted(job.name, dir, userDir.name, config);
         if (!record) continue;
+        if(this.jobs.has(record.id)||record.userId!==userDir.name)continue;
         this.jobs.set(record.id, record);
         restored += 1;
       }
@@ -912,9 +996,10 @@ export class JobManager {
     let errorStage = meta?.errorStage;
     let interrupted = false;
     const progress = meta?.progress ?? { stage: "done", percent: 100, message: "成片已生成" };
-    if (state === "running" || state === "queued") {
+    if(state==="running" && result && fs.existsSync(path.join(dir,path.basename(result.videoPath)))) state="succeeded";
+    if (state === "running" || (state === "queued" && !this.options.resolveConfig)) {
       state = "failed";
-      error = "服务重启，任务已中断，请重新生成";
+      error = "服务重启，任务已中断，请先核对分镜记录再继续";
       errorStage = progress.stage;
       interrupted = true;
     }
@@ -960,27 +1045,47 @@ export class JobManager {
     };
   }
 
-  private async drain(): Promise<void> {
-    if (this.draining) return;
-    this.draining = true;
-    try {
-      while (this.queue.length > 0) {
-        const id = this.queue.shift()!;
-        const record = this.jobs.get(id);
-        if (!record) continue;
+  private drain():void {
+    const limit=Math.max(1,Math.min(8,Math.floor(this.options.concurrency||1)));
+    while(!this.closed && this.active.size<limit){
+      const eligible=this.queue.filter(id=>!this.active.has(this.jobs.get(id)!.userId));
+      const id=eligible.find(id=>this.jobs.get(id)!.userId!==this.lastUser)??eligible[0];
+      if(!id)return;
+      this.queue.splice(this.queue.indexOf(id),1);
+      const record=this.jobs.get(id)!;
+      this.lastUser=record.userId;
+      this.active.add(record.userId);
+      void this.execute(record).finally(()=>{
+        this.active.delete(record.userId);
+        this.drain();
+      });
+    }
+  }
+  private async execute(record:JobRecord){
+    const id=record.id;
         record.state = "running";
         record.startedAt = new Date().toISOString();
         record.progress = { stage: "script", percent: 1, message: "开始生成" };
         this.logger.info(`任务开始：${id}`);
-        await this.persistSafely(record);
         try {
+          await this.persist(record);
+          if(this.options.resolveConfig){
+            const latest=buildJobConfig(await this.options.resolveConfig(record.userId),record.options);
+            if(jobFingerprint(record.config)!==jobFingerprint(latest))throw new Error("排队期间模型或密钥配置变化，未发起模型调用");
+          }
+          if(record.options.projectId){
+            record.config.script.fallbackToOffline=false;
+            record.config.videoGen.fallbackToMaterials=false;
+          }
           const result = await runPipeline({
             topic: record.topic,
             config: record.config,
             logger: this.logger,
             jobId: id,
             story: record.options.story,
+            materialIds:record.options.materialIds,
             castIds: record.options.castIds,
+            lookId:record.options.lookId,tailId:record.options.tailId,
             dialogue: record.options.dialogue,
             visualStyle: record.options.visualStyle,
             durationAuto: record.options.durationAuto,
@@ -1009,9 +1114,5 @@ export class JobManager {
           await this.persistSafely(record);
           this.logger.error(`任务失败：${id}`, error);
         }
-      }
-    } finally {
-      this.draining = false;
-    }
   }
 }

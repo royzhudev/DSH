@@ -35,6 +35,7 @@ export interface DialogueLine {
 }
 
 export interface ScriptSegment {
+  boardId?:string;
   id: number;
   /** 画外旁白/整段文案；对话模式下由 lines 拼接而来，用于字幕与画面提示。 */
   narration: string;
@@ -474,6 +475,11 @@ export interface AppConfig {
 
 /** 单次任务可覆盖的创作参数，不影响全局设置。 */
 export interface JobOptions {
+  materialIds?:string[];
+  projectId?: string;
+  episode?: number;
+  lookId?:string;
+  tailId?:string;
   targetDurationSec?: number;
   /** 自动时长：不预设总时长，按脚本台词与正常语速自然生成。 */
   durationAuto?: boolean;
@@ -574,7 +580,8 @@ export interface GeneratedClip {
 export interface VideoGenProvider {
   readonly name: string;
   readonly model: string;
-  generate(request: VideoGenRequest, outputDir: string, signal?: AbortSignal): Promise<GeneratedClip>;
+  generate(request: VideoGenRequest, outputDir: string, signal?: AbortSignal, onTask?: (id:string)=>Promise<void>): Promise<GeneratedClip>;
+  resume?(taskId:string,outputDir:string,signal?:AbortSignal):Promise<GeneratedClip>;
 }
 
 /** 抖音授权令牌；持久化在 .cache/douyin-token.json，权限 0600。 */

@@ -1,4 +1,6 @@
+import {generateOnce, ReconcileRequired} from "./videogen/checkpoint.js";
 import path from "node:path";
+import {assetPath,frozen} from "./continuity.js";
 import fs from "node:fs/promises";
 import type {
   AppConfig,
@@ -98,6 +100,9 @@ function nativeAudioCues(segment: ScriptSegment, durationSec: number, config: Ap
 }
 
 export interface RunPipelineOptions {
+  materialIds?:string[];
+  lookId?:string;
+  tailId?:string;
   topic: string;
   config: AppConfig;
   logger?: Logger;
@@ -445,7 +450,11 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     report({ stage: "preflight", percent: 2, message: "检查配置、参考图与运行环境" });
     const castLibrary = options.castLibrary ?? new CastLibrary(config.castDir, logger);
     const allCast = await castLibrary.list();
-    const cast = selectCastAssets(allCast, options.castIds);
+    const pack=options.lookId?await frozen(config.castDir,options.lookId):undefined;
+    const selected=selectCastAssets(allCast,options.castIds);
+    const cast=pack?[...pack.assets,...selected.filter(a=>a.kind==="prop")]:selected;
+    const tail=options.tailId?assetPath(config.castDir,options.tailId,"tail.jpg"):undefined;
+    if((pack||tail)&&!options.publicMediaUrl)throw new Error("连续性素材缺少签名地址");
     await preflightVideoJob({
       config,
       topic: normalizedTopic,
@@ -462,7 +471,21 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       message: options.script ? "使用修改后的脚本" : "读取素材库并生成脚本",
     });
     const library = options.library ?? new MaterialLibrary(config.libraryDir, logger);
-    const materials = await library.list();
+    const materials = (await library.list()).filter(m=>!options.materialIds?.length||options.materialIds.includes(m.id));
+    const boards=new Map<number,{file:string,url:string}>();
+    for(const [i,s] of (options.script?.segments||[]).entries()){
+      if(!s.boardId)continue;
+      const image=materials.find(m=>m.id===s.boardId&&m.type==="image");
+      if(!image)throw new Error("分镜图已移除，请重新绑定");
+      if(isAiVideoEnabled(config.videoGen)&&!(i===0&&tail)){
+        const file=path.join(config.castDir,"storyboards",jobId,i+path.extname(image.file));
+        const url=options.publicMediaUrl?.(file);
+        if(!url?.startsWith("https://"))throw new Error("AI 分镜首帧需要公网 HTTPS 素材地址");
+        await fs.mkdir(path.dirname(file),{recursive:true});
+        await fs.copyFile(path.join(config.libraryDir,image.file),file);
+        boards.set(i,{file,url});
+      }
+    }
     const scriptProvider = options.scriptProvider ?? createScriptProvider(config, logger);
     const scriptRequest = {
       topic: normalizedTopic,
@@ -517,6 +540,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     // 自动时长和预览展示都按正常口播语速估算；真正成片仍以 TTS/画面模型返回的时长为准。
     script = withEstimatedDurations(script, config.tts.rate);
     await writeJsonFile(scriptPath, script);
+    await writeJsonFile(path.join(jobDir,"checkpoint-v2.json"),{jobId});
     logger.info(`脚本已生成：${script.title}（${script.segments.length} 段）`);
     report({
       stage: "script",
@@ -761,12 +785,16 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           percent: Math.round(50 + (index / plans.length) * 14),
           message: `AI 生成画面 ${index + 1}/${plans.length}${plan.cast.length > 0 ? `（${plan.cast.map((item) => item.name).join("、")}）` : ""}`,
         });
-        const references = referenceImagesSupported
+        if(pack){
+          const actors=plan.cast.filter(a=>a.kind==="character");
+          plan.cast=[...(actors.length?actors:pack.assets),...plan.cast.filter(a=>a.kind==="prop")];
+        }
+        const references = boards.has(index)||tail && index===0 ? [] : referenceImagesSupported
           ? plan.cast
               .filter((asset) => asset.imageFile)
               .map((asset) => {
                 const localFile = path.join(config.castDir, asset.imageFile!);
-                const url = needsPublicImages
+                const url = pack ? options.publicMediaUrl?.(localFile) : needsPublicImages
                   ? explicitPublicImages
                     ? publicCastImageUrl(config.videoGen, asset.id)
                     : options.publicMediaUrl?.(localFile)
@@ -782,7 +810,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         const primary = references.find((reference) => reference.role === "character") ?? references[0];
         // 角色参考图是“人设定妆照”，不是每个分镜的首帧。所有镜头都拿同一张图做首帧，
         // 生成结果会像同一个镜头重复播放。只让第 1 镜定调，其余镜头按剧本文字生成不同画面。
-        const firstFrame = referenceImagesSupported && index === 0 ? primary : undefined;
+        const firstFrame = boards.get(index)??(tail && index===0 ? {file:tail,url:options.publicMediaUrl?.(tail)} : referenceImagesSupported && index === 0 ? primary : undefined);
         const previous = plans[index - 1];
         const sameScene = previous && previous.segment.scene === plan.segment.scene;
         const sameShot = previous && previous.segment.shot === plan.segment.shot;
@@ -797,7 +825,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
             `分镜 ${index} 与 ${index + 1} 的场景/镜头描述相同，已自动改用「${variation}」构图，避免生成重复画面。`,
           );
         }
-        const shotPrompt = buildShotPrompt({
+        const basePrompt = buildShotPrompt({
           topic: normalizedTopic,
           index: index + 1,
           total: plans.length,
@@ -807,12 +835,14 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           ...(useTts ? {} : { nativeAudio: true }),
           styleSuffix,
         });
+        const shotPrompt=[basePrompt,pack?"保持角色脸型、五官、发型和服装颜色款式一致，未出场角色不要入画。"+pack.notes:"",
+          tail&&index===0?"从上一集最后一帧自然延续人物位置、动作和光线，不复制字幕。":""].filter(Boolean).join("\n");
         plan.shotPrompt = shotPrompt;
         logger.info(
           `分镜 ${index + 1}/${plans.length} 画面提示词：${shotPrompt.split("\n")[1] ?? shotPrompt.slice(0, 40)}`,
         );
         try {
-          const generated: GeneratedClip = await videoGen.generate(
+          const generated: GeneratedClip = await generateOnce(videoGen,
             {
               prompt: shotPrompt,
               // 生成片段要覆盖整个分镜：按分镜时长申请，最多 10 秒（平台单段上限），
@@ -824,20 +854,20 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
               // 配音关闭时要求 Seedance 直接产出同期声；开启时由 TTS 提供音轨。
               generateAudio: !useTts,
             },
-            path.join(jobDir, "generated"),
+            path.join(jobDir, "generated"), index+1,
             signal,
           );
           plan.generated = generated;
           plan.imageToVideo = Boolean(firstFrame);
         } catch (error) {
           if (signal?.aborted) throw error;
-          if (!config.videoGen.fallbackToMaterials) throw error;
+          if (pack || (tail&&index===0) || error instanceof ReconcileRequired || !config.videoGen.fallbackToMaterials) throw error;
           fallbackReason = toErrorMessage(error);
           logger.warn(`分镜 ${index + 1} AI 画面生成失败，回退素材匹配：${fallbackReason}`);
         }
       }
       if (!plan.generated) {
-        const material = matchMaterial(plan.segment, materials, {
+        const material = materials.find(m=>m.id===plan.segment.boardId)??matchMaterial(plan.segment, materials, {
           allowUnmatched: config.materials.allowUnmatched,
           usedIds,
         });

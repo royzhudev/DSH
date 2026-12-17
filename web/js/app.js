@@ -233,7 +233,7 @@ function statusBadge(status) {
 function setPage(crumb, title) {
   document.getElementById("crumb").textContent = crumb;
   document.getElementById("page-title").textContent = title;
-  document.title = `${title} · 视频创作智能体`;
+  document.title = `${title} · 融策 AI STUDIO 3.1`;
 }
 
 function setActiveNav(name) {
@@ -260,7 +260,7 @@ function parseRoute() {
   const raw = location.hash.replace(/^#\/?/, "");
   const parts = raw.split("/").filter(Boolean);
   if (parts[0] === "jobs" && parts[1]) return { name: "job", id: parts[1] };
-  if (["jobs", "cast", "materials", "publish", "settings", "account"].includes(parts[0])) return { name: parts[0] };
+  if (["operations","projects", "jobs", "cast", "materials", "publish", "settings", "account"].includes(parts[0])) return { name: parts[0] };
   return { name: "create" };
 }
 
@@ -271,7 +271,8 @@ async function render() {
   if (!state.user) return;
   const route = parseRoute();
   state.route = route;
-  const menu = route.name === "job" ? "jobs" : route.name;
+  if(route.name==="operations"&&state.user.role!=="admin"){location.hash="#/create";return}
+  const menu = route.name==="operations"?"settings":["projects","job"].includes(route.name) ? "jobs" : route.name;
   // 账号页对任何已登录用户开放：没有菜单权限的成员也要能改自己的密码。
   if (route.name !== "account" && !state.permissions.includes(menu)) {
     const first = MENU_KEYS.find((key) => state.permissions.includes(key));
@@ -286,11 +287,13 @@ async function render() {
   setActiveNav(navName);
   try {
     if (route.name === "create") await renderCreate();
+    else if (route.name === "projects") await renderProjects();
     else if (route.name === "jobs") await renderJobs();
     else if (route.name === "job") await renderJob(route.id);
     else if (route.name === "cast") await renderCast();
     else if (route.name === "materials") await renderMaterials();
     else if (route.name === "publish") await renderPublish();
+    else if (route.name === "operations") await renderOperations();
     else if (route.name === "settings") await renderSettings();
     else if (route.name === "account") await renderAccount();
   } catch (error) {
@@ -426,7 +429,7 @@ function renderAuth(mode, message = "") {
           <path d="M8 5.5v13l10-6.5-10-6.5Z" fill="currentColor" />
         </svg>
       </span>
-      <span class="brand-text"><strong>视频创作智能体</strong><small>AI VIDEO STUDIO</small></span>
+      <span class="brand-text"><strong>融策 AI STUDIO 3.1</strong><small>AI VIDEO STUDIO</small></span>
     </div>
     <div class="auth-head">
       <p class="eyebrow">${copy.eyebrow}</p>
@@ -615,7 +618,8 @@ function applySession() {
   for (const link of document.querySelectorAll("#nav a[data-nav]")) {
     // 账号页不属于菜单权限，始终可见。
     if (link.dataset.nav === "account") continue;
-    link.hidden = !state.permissions.includes(link.dataset.nav);
+    if(link.dataset.nav==="operations"){link.hidden=user.role!=="admin";continue}
+    link.hidden = !state.permissions.includes(link.dataset.nav==="projects"?"jobs":link.dataset.nav);
   }
   const newVideo = document.getElementById("new-video-btn");
   if (newVideo) newVideo.hidden = !state.permissions.includes("create");
@@ -630,6 +634,7 @@ function applySession() {
 }
 
 function showAuth(mode, message = "") {
+  Object.assign(state,{scriptPreview:null,scriptChat:null,createTopic:"",createStory:"",castIds:null,cast:[],job:null,jobs:[],createDialogue:false,previewStale:false});
   state.user = null;
   state.permissions = [];
   state.users = [];
@@ -834,7 +839,7 @@ function ensureScriptChat() {
 
 function renderScriptChat(script) {
   const chat = ensureScriptChat();
-  const offline = script?.provider === "offline";
+  const offline = script?.provider === "offline" && !state.settings?.script?.apiKeySet;
   const messages = chat.messages
     .map(
       (message, index) => `<div class="chat-msg chat-${esc(message.role)}">
@@ -934,7 +939,7 @@ function applyScriptChat(index) {
   const preview = state.scriptPreview;
   const message = ensureScriptChat().messages[index];
   if (!preview?.script || !message?.script) return;
-  preview.script = message.script;
+  preview.script = structuredClone(message.script);
   if (message.review) preview.review = message.review;
   preview.edited = true;
   preview.estimatedDurationSec = message.script.estimatedDurationSec;
@@ -954,6 +959,9 @@ function renderPreview(data) {
   }
   body.innerHTML = `<div class="script-preview">
     <p class="preview-edit-hint">${icon("wand", 14)} 下面的标题、摘要、旁白/台词、场景、镜头和关键词都可以直接点击修改；开始生成视频会按修改后的脚本执行。</p>
+    <div class="estimate-strip"><label>画面估算单价（元/秒） <input class="input" type="number" min="0" step="0.01" id="shot-price" placeholder="按渠道填写" value="${attr(data.price??'')}"></label>
+      <label>画面预算（元） <input class="input" type="number" min="0" id="shot-budget" placeholder="可选" value="${attr(data.budget??'')}"></label>
+      <strong id="shot-cost"></strong></div>
     <div class="script-head">
       <input class="input script-edit-input" data-preview="title" value="${attr(script.title)}" maxlength="80" aria-label="脚本标题" />
       <textarea class="input script-edit-area" data-preview="summary" rows="2" maxlength="300" aria-label="脚本摘要">${esc(script.summary)}</textarea>
@@ -965,11 +973,22 @@ function renderPreview(data) {
         <span class="pill pill-brand">可直接修改</span>
       </div>
     </div>
+    <div id="board-bar">${boardStrip(script)}</div>
     ${script.segments
       .map(
         (segment, index) => `<div class="script-segment" data-seg="${index}">
           <span class="seg-index">${esc(segment.id)}</span>
           <div class="script-edit-main">
+            <div class="shot-design">
+              ${segment.boardId?`<a href="/api/materials/${attr(segment.boardId)}/file" target="_blank" rel="noopener"><img src="/api/materials/${attr(segment.boardId)}/file" alt="分镜图"></a>`:""}
+              <div class="studio-row">
+              <button type="button" class="btn btn-sm" data-design="generate">生成分镜图</button>
+              <button type="button" class="btn btn-sm" data-design="choose">选图</button>
+              ${segment.boardId?'<button type="button" class="btn btn-sm" data-design="clear">解绑</button>':""}
+              <select data-camera aria-label="镜头预设"><option value="">景别与运镜</option>${["远景 · 缓慢推进","中景 · 横向跟拍","特写 · 固定机位","近景 · 环绕","俯拍 · 缓慢拉远","过肩镜头 · 跟随"].map(c=>`<option>${c}</option>`).join("")}</select>
+              <label>时长提示 <input type="number" data-seconds min="1" max="120" step=".1" value="${attr(segment.durationHintSec??"")}" placeholder="自动"> 秒</label>
+              </div></div>
+            <div class="shot-tools">${["上移","下移","复制","删除"].map((name,i)=>`<button type="button" class="btn btn-sm" data-clip-action="${i}">${name}</button>`).join("")}</div>
             ${
               (segment.lines ?? []).length
                 ? `<div class="seg-lines-edit">${segment.lines
@@ -1002,10 +1021,45 @@ function renderPreview(data) {
       )
       .join("")}
     ${renderCreationReview(data.review)}
+    <div class="studio-row" id="director-tools"><strong>导演助手</strong>
+      <button type="button" class="btn btn-sm" data-direct="作为编剧，逐场检查人物动机、冲突和结尾钩子，输出改写后的完整分镜">编剧改稿</button>
+      <button type="button" class="btn btn-sm" data-direct="作为摄影指导，设计景别、主体位置、运镜和自然转场，保留对白及人物设定，输出完整分镜">设计运镜</button>
+      <button type="button" class="btn btn-sm" data-direct="作为场记，逐镜检查衣着、持物、光线、人物关系和空间连续性，按镜号列出问题，不改动剧本">检查连续性</button>
+      <button type="button" class="btn btn-primary btn-sm" id="team-run">编剧 → 导演 → 场记</button></div>
     ${renderScriptChat(script)}
     <p class="fineprint">标题、摘要、旁白/台词、场景、镜头和画面关键词都可以直接改；点「开始生成视频」会按改后的脚本成片，不再重新生成剧本。手工修改后品控评分不会自动更新，从对话应用优化分镜时会重新计算。</p>
   </div>`;
   bindScriptChat(body);
+  bindBoards(body,data);
+  bindDirector(body.querySelector("#director-tools"));
+  body.querySelector("#board-bar").onclick=e=>{
+    const button=e.target.closest("[data-frame]");
+    if(button)body.querySelectorAll(".script-segment")[Number(button.dataset.frame)]?.scrollIntoView({block:"center"});
+  };
+  refreshPreviewDurations();
+  for(const [key,id] of [["price","shot-price"],["budget","shot-budget"]]){
+    const field=document.getElementById(id);
+    field.oninput=()=>{data[key]=field.value;refreshPreviewDurations()};
+  }
+  body.querySelectorAll("[data-clip-action]").forEach(button=>button.onclick=()=>{
+    const i=Number(button.closest(".script-segment").dataset.seg), list=script.segments;
+    const action=Number(button.dataset.clipAction);
+    if(action<2){
+      const j=i+(action===0?-1:1);
+      if(!list[j])return;
+      [list[i],list[j]]=[list[j],list[i]];
+    }else if(action===2){
+      if(list.length>=120)return toast("每次最多 120 镜","error");
+      list.splice(i+1,0,structuredClone(list[i]));
+    }else{
+      if(list.length<=1||!confirm("删除第 "+(i+1)+" 镜？"))return;
+      list.splice(i,1);
+    }
+    list.forEach((shot,index)=>shot.id=index+1);
+    data.edited=true;
+    renderPreview(data);
+    body.querySelectorAll(".script-segment")[Math.min(list.length-1,action<2?i+(action===0?-1:1):i)]?.scrollIntoView({block:"nearest"});
+  });
 }
 
 /** 把预览里的手工修改同步回 state，生成视频时随任务一起提交。 */
@@ -1035,7 +1089,7 @@ function syncPreviewStale() {
     (preview.segmentsMode ?? "fixed") === segmentsMode &&
     (segmentsMode === "auto" || Number(preview.maxSegments) === Number(values.maxSegments));
   setPreviewStale(
-    preview.topic !== values.topic ||
+    preview.topic !== values.topic || (preview.story??"")!==values.story ||
       !sameDuration ||
       !sameSegments ||
       (preview.visualStyle ?? "live-action") !== values.visualStyle,
@@ -1069,6 +1123,8 @@ function updatePreviewFromInput(input) {
     }
   }
   preview.edited = true;
+  const bar=document.getElementById("board-bar");
+  if(bar)bar.innerHTML=boardStrip(preview.script);
   refreshPreviewDurations();
 }
 
@@ -1096,6 +1152,12 @@ function refreshPreviewDurations() {
     if (badge) badge.textContent = `约 ${formatDuration(duration)}`;
   });
   preview.script.estimatedDurationSec = Math.round(total * 10) / 10;
+  const cost=document.getElementById("shot-cost");
+  if(cost){
+    const seconds=preview.script.segments.reduce((n,s)=>n+Math.min(10,Math.max(Number(state.settings?.videoGen?.clipDurationSec)||5,Math.ceil(s.estimatedDurationSec))),0);
+    preview.cost=Number(preview.price)*seconds;
+    cost.textContent="约 "+seconds+" 秒画面"+(preview.price?" · ¥"+preview.cost.toFixed(2):"")+"（不含配音等费用）";
+  }
   const totalPill = document.getElementById("preview-total-duration");
   if (totalPill) totalPill.textContent = `预计 ${formatDuration(preview.script.estimatedDurationSec)}`;
 }
@@ -1160,7 +1222,7 @@ async function renderCreate() {
   }
   const target = 15;
   const durations = [5, 15, 30, 45, 60, 90, 120];
-  const segmentOptions = [...new Set([1, 3, 4, 5, 6, 7, 8, 9, 10, Number(settings.script.maxSegments) || 6])].sort(
+  const segmentOptions = [...new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 24, 28, 32, 44, 60, 90, 100, 120, Number(settings.script.maxSegments) || 6])].sort(
     (a, b) => a - b,
   );
   const videoGenReady = settings.videoGen.provider === "http";
@@ -1196,6 +1258,7 @@ async function renderCreate() {
       <p>输入主题或粘贴剧本，智能体生成分镜、匹配素材或 AI 画面、合成配音与字幕；角色与道具会在后续镜头里保持同一形象。</p>
     </section>
 
+    ${seriesPanel()}
     <div class="create-grid">
       <section class="card form-card">
         <div class="card-body">
@@ -1311,6 +1374,7 @@ async function renderCreate() {
           </div>
 
           <div class="actions">
+            <button class="btn btn-ghost" id="line-board" type="button" title="每个非空行转换为一个镜头，不调用模型">按行拆镜</button>
             <button class="btn btn-ghost" id="preview-btn" type="button">${icon("wand", 16)} 生成脚本预览</button>
             <button class="btn btn-primary" id="create-btn" type="button">${icon("play", 16)} 开始生成视频</button>
           </div>
@@ -1346,6 +1410,7 @@ async function renderCreate() {
 
   if (state.scriptPreview) renderPreview(state.scriptPreview);
 
+  bindSeries();
   const topicInput = document.getElementById("topic");
   const topicCount = document.getElementById("topic-count");
   topicInput.addEventListener("input", () => {
@@ -1358,6 +1423,7 @@ async function renderCreate() {
   const storyCount = document.getElementById("story-count");
   storyInput.addEventListener("input", () => {
     state.createStory = storyInput.value;
+    syncPreviewStale();
     storyCount.textContent = `${storyInput.value.length} / 6000`;
   });
 
@@ -1416,6 +1482,27 @@ async function renderCreate() {
     syncPreviewStale();
   });
 
+  document.getElementById("line-board").onclick=()=>{
+    const values=readCreateForm();
+    const lines=(values.story||"").split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+    if(!values.topic||!lines.length)return toast("请填写主题和剧本，每行一个镜头","error");
+    if(lines.length>120||lines.some(line=>line.length>800))return toast("最多 120 镜，每行最多 800 字","error");
+    if(state.scriptPreview?.edited&&!confirm("重新拆镜会替换当前预览，确认继续？"))return;
+    const segments=lines.map((line,i)=>{
+      const match=values.dialogue&&line.match(/^([^:：]{1,24})[：:]\s*(.+)$/);
+      return {id:i+1,narration:line,keywords:[],scene:"",shot:"",
+        ...(match&&match[2].length<=300?{lines:[{speaker:match[1],text:match[2]}],cast:[match[1]]}:{}),
+        estimatedDurationSec:estimatePreviewSegmentDuration({narration:line})};
+    });
+    state.scriptChat={messages:[],draft:"",pending:false};
+    state.scriptPreview={topic:values.topic,story:values.story,visualStyle:values.visualStyle,
+      durationMode:values.durationAuto?"auto":"fixed",targetDurationSec:values.targetDurationSec,
+      segmentsMode:values.segmentsAuto?"auto":"fixed",maxSegments:values.maxSegments,edited:true,
+      estimatedDurationSec:segments.reduce((n,s)=>n+s.estimatedDurationSec,0),
+      script:{title:values.topic.slice(0,80),provider:"edited",summary:"",segments}};
+    setPreviewStale(false);
+    renderPreview(state.scriptPreview);
+  };
   document.getElementById("preview-btn").addEventListener("click", () => {
     void previewScript();
   });
@@ -1520,9 +1607,20 @@ async function createVideo() {
   if (values.videoGenEnabled && values.videoModel) body.videoModel = values.videoModel;
   // 只有预览对应的主题没变时才带上编辑过的脚本，避免改了主题还按旧脚本成片。
   if (state.scriptPreview?.script && state.scriptPreview.topic === values.topic) {
+    const preview=state.scriptPreview;
+    if(values.videoGenEnabled && preview.budget && (!(Number(preview.price)>0) || preview.cost>Number(preview.budget))){
+      toast("请填写画面单价并确认估算未超过预算","error");return;
+    }
     body.script = state.scriptPreview.script;
   }
+  body.lookId=document.getElementById("look-status")?.dataset.id;
+  if(document.getElementById("join-tail")?.checked){
+    body.previousJobId=document.getElementById("last-film").value;
+    if(!body.previousJobId)return toast("请选择上一集成片","error");
+  }
+  if(values.videoGenEnabled && !confirm("本次最多生成 "+(body.script?.segments.length??values.maxSegments??AUTO_SEGMENTS_MAX)+" 个画面，模型调用可能计费。估价不代表实际账单。继续？"))return;
   const button = document.getElementById("create-btn");
+  if(button.disabled)return;
   button.disabled = true;
   button.innerHTML = `<span class="spinner"></span> 正在检查并创建…`;
   try {
@@ -1959,6 +2057,7 @@ function renderJobView() {
     : `<div class="video-frame"><div class="video-placeholder">
         ${job.state === "failed" ? placeholderIcon : `<span class="spinner"></span>`}
         <strong>${job.state === "failed" ? "生成失败" : STATUS_TEXT[job.state] ?? "处理中"}</strong>
+        ${job.state==="failed" ? '<button class="btn primary" id="resume-production">核对并继续制作</button>' : ''}
         <p id="job-placeholder-message">${esc(job.progress?.message ?? "")}</p>
       </div></div>`;
 
@@ -2004,10 +2103,12 @@ function renderJobView() {
         ${succeeded ? publishCardHtml(job) : ""}
       </div>
     </div>
+    ${succeeded ? '<section class="card series-panel" id="quality"></section><section class="card" id="cut-workspace"></section>' : ""}
     ${scriptSectionHtml(job)}
     ${succeeded ? bgmCardHtml(job) : ""}
     ${succeeded ? segmentEditDialogHtml() : ""}`;
 
+  if(succeeded){bindCut(job);bindQuality(job)}
   document.querySelectorAll(".segment-edit-btn").forEach((button) => {
     button.addEventListener("click", () => {
       openSegmentEdit(job, Number(button.dataset.seg));
@@ -2168,6 +2269,17 @@ async function pollEdit(id) {
   }
 }
 
+document.addEventListener("click",async event=>{
+  const button=event.target.closest?.("#resume-production");
+  if(!button||button.disabled||!state.job)return;
+  const id=state.job.id;
+  if(!confirm("继续使用原脚本，复用已保存的视频，已提交的镜头只查询原任务。未生成的画面、配音和口型同步可能产生费用。确认继续？"))return;
+  button.disabled=true;
+  try{
+    await api(`/api/videos/${id}/resume`,{method:"POST",body:{}});
+    if(state.route.id===id) await renderJob(id);
+  }catch(e){toast(e.message,"error");button.disabled=false;}
+});
 async function renderJob(id) {
   setPage("任务", "任务详情");
   view.innerHTML = loadingView("正在读取任务…");
@@ -3811,6 +3923,10 @@ async function renderSettings() {
       <p>配置你自己的脚本模型、AI 画面、AI 角色图、口型同步与配音参数；保存后对新任务生效，正在运行的任务使用创建时的配置。您可以点击 <a class="settings-register-link" href="https://one.airongce.com" target="_blank" rel="noopener noreferrer">one.airongce.com</a>，注册后获取 API-KEY。${isAdmin ? "邮件通道、注册开关与抖音应用凭证在下方「平台设置」里统一配置。" : ""}</p>
     </section>
 
+    <div class="studio-row card one-bar"><strong>ONE 统一配置</strong>
+      <input type="password" autocomplete="off" class="input" id="one-shared" placeholder="当前账号的 ONE API Key">
+      <button type="button" class="btn btn-primary" id="one-apply">校验并应用到四个渠道</button>
+      <span class="hint">口型同步沿用原有独立配置</span></div>
     <div class="settings-layout">
       <section class="card settings-card">
         <div class="card-head">
@@ -3834,7 +3950,7 @@ async function renderSettings() {
           <div class="field-grid-3">
             ${numberField("script-temperature", "温度（默认即可）", s.script.temperature, { min: 0, max: 2, step: 0.1 })}
             ${numberField("script-duration", "目标时长（秒）", s.script.targetDurationSec, { min: 5, max: 600 })}
-            ${numberField("script-segments", "分镜数量", s.script.maxSegments, { min: 1, max: 20 })}
+            ${numberField("script-segments", "分镜数量", s.script.maxSegments, { min: 1, max: 120 })}
           </div>
           ${switchField("script-fallback", "AIRONGCE 调用失败时回退离线模板", s.script.fallbackToOffline)}
           <div class="test-row">
@@ -4904,4 +5020,696 @@ if (document.readyState === "loading") {
   });
 } else {
   void init();
+}
+
+function seriesPanel(){
+  return `<section class="card series-panel"><div class="card-body">
+    <div class="studio-row"><strong>剧集工作区</strong><select class="select" id="episode-list"><option value="">读取已保存的剧集版本</option></select>
+    <button type="button" class="btn btn-ghost" id="open-episode">载入</button>
+    <button type="button" class="btn btn-ghost" id="next-episode">续写下一集</button>
+    <button type="button" class="btn btn-primary" id="save-episode">保存本集快照</button></div>
+    <div class="series-fields">
+      <label>剧名<input id="series-title" class="input" maxlength="100" placeholder="例如：山海来信"></label>
+      <label>第几集<input id="episode-no" class="input" type="number" min="1" max="9999" value="1"></label>
+      <label>跨集设定<textarea id="series-bible" class="input" rows="2" maxlength="4000" placeholder="服装、场景、人物关系和道具"></textarea></label>
+      <label>本集结尾状态<textarea id="series-ending" class="input" rows="2" maxlength="2000" placeholder="人物位置、持有物和未解伏笔"></textarea></label>
+    </div>
+    <details class="drama-tools"><summary>跨集衔接与批量制作 · 最多 30 集</summary>
+      <div class="studio-row">
+        <select class="select" id="last-film"><option value="">选择上一集成片</option></select>
+        <input class="input" id="vision-model" placeholder="视觉模型 ID，默认脚本模型">
+        <button class="btn" type="button" id="analyze-film">识别前情</button>
+      </div>
+      <textarea class="textarea" rows="3" maxlength="1500" id="previous-summary" placeholder="识别结果可校正，点下方按钮写入剧本或直接用于批量制作"></textarea>
+      <div class="studio-row">
+        <button type="button" class="btn" id="apply-summary">写入剧本前情</button>
+        <button type="button" class="btn" id="freeze-look">锁定所选定妆照</button>
+        <button type="button" class="btn" id="clear-look">解除锁定</button>
+        <strong id="look-status">未锁定</strong>
+        <label><input type="checkbox" id="join-tail"> 尾帧接续</label>
+      </div>
+      <p class="hint">锁定 1–4 位角色的参考图和外观描述，随快照保存。尾帧接续时首镜优先使用上一集尾帧。两项均需 ONE 视频和公网素材地址。</p>
+      <div class="studio-row">
+        <label>制作集数 <input type="number" id="batch-count" min="1" max="30" value="3"></label>
+        <button class="btn" type="button" id="plan-drama">AI 规划分集</button>
+        <label><input type="checkbox" id="auto-analyze"> 每集完成后识别前情供下一集使用</label>
+      </div>
+      <textarea class="textarea" rows="5" id="drama-plan" placeholder="每行一集，可直接填写或通过主题、剧本和跨集设定规划。按上方集数从当前集开始。"></textarea>
+      <div class="studio-row">
+        <label>每集预留（元）<input class="input" id="episode-reserve" type="number" min=".01" step=".01"></label>
+        <label>项目预算（元）<input class="input" id="project-budget" type="number" min=".01" step=".01"></label>
+        <button type="button" class="btn" id="project-library">选择项目素材</button>
+        <button type="button" class="btn btn-primary" id="run-drama">提交后台制作</button>
+        <button type="button" class="btn" id="stop-drama" disabled>停止等待</button>
+        <a href="#/projects">查看项目</a>
+        <span class="hint">按下方设置重新生成分镜。预留按手填金额计算，无法限制 ONE 实际扣费。提交成功后可关闭页面，服务需保持运行。</span>
+      </div>
+      <div role="status" id="drama-status"></div>
+      <div id="drama-jobs" class="studio-row"></div>
+    </details>
+    <div class="hint" id="episode-note">快照保存剧本、分镜、画风和角色选择。成片在任务详情管理。</div>
+  </div></section>`;
+}
+function bindSeries(){
+  const byId=id=>document.getElementById(id);
+  const list=byId("episode-list"),note=byId("episode-note");
+  let rows=[];
+  bindDrama(row=>{rows.unshift(row);refresh(row.id)});
+  function refresh(selected){
+    list.replaceChildren(new Option("选择剧集及版本",""));
+    for(const r of rows)list.add(new Option(r.series+" · 第"+r.episode+"集 · "+new Date(r.created).toLocaleString(),r.id));
+    list.value=selected||"";
+  }
+  const save=byId("save-episode");
+  save.disabled=true;
+  api("/api/episodes").then(items=>{rows=items;refresh();save.disabled=false}).catch(e=>{note.textContent=e.message});
+  save.onclick=async()=>{
+    const values=readCreateForm(),preview=state.scriptPreview;
+    if(!preview?.script||state.previewStale||(preview.story??"")!==values.story)return toast("请先按当前剧本生成或拆分分镜","error");
+    if(!byId("series-title").value.trim())return toast("请填写剧名","error");
+    save.disabled=true;
+    try{
+      const row=await api("/api/episodes",{method:"POST",body:{
+        lookId:byId("look-status").dataset.id,series:byId("series-title").value,episode:Number(byId("episode-no").value),bible:byId("series-bible").value,
+        ending:byId("series-ending").value,topic:values.topic,story:values.story,castIds:values.castIds,
+        visualStyle:values.visualStyle,dialogue:values.dialogue,script:preview.script
+      }});
+      rows.unshift(row);refresh(row.id);note.textContent="已保存新版本 · "+row.script.segments.length+" 镜";
+    }catch(e){toast(e.message,"error")}finally{save.disabled=false}
+  };
+  function load(next){
+    const r=rows.find(x=>x.id===list.value);
+    if(!r)return toast("请先选择版本","error");
+    if((readCreateForm().topic||readCreateForm().story||state.scriptPreview)&&!confirm("载入版本将替换当前未保存内容，是否继续？"))return;
+    const no=r.episode+(next?1:0);
+    if(no>9999)return toast("集数已达上限","error");
+    const topic=next?(r.series+" · 第"+no+"集"):r.topic;
+    const story=next?[r.bible&&"固定设定："+r.bible,r.ending&&"前情："+r.ending,"本集剧情："].filter(Boolean).join("\n"):r.story;
+    if(story.length>6000)return toast("设定与前情合计超过 6000 字，请先精简","error");
+    setLook(r.lookId);
+    byId("last-film").value="";
+    byId("previous-summary").value="";
+    byId("join-tail").checked=false;
+    byId("series-title").value=r.series;byId("episode-no").value=no;
+    byId("series-bible").value=r.bible;byId("series-ending").value=next?"":r.ending;
+    state.scriptPreview=null;
+    for(const [id,v] of [["story",story],["topic",topic]]){byId(id).value=v;byId(id).dispatchEvent(new Event("input"))}
+    byId("dialogue").checked=r.dialogue;
+    state.createDialogue=r.dialogue;
+    byId("create-visual-style").value=r.visualStyle;
+    if(!state.castDenied){
+      state.castIds=(r.castIds??[]).filter(id=>(state.cast??[]).some(c=>c.id===id));updateCastPickerSelection();
+    }
+    state.scriptChat={messages:[],draft:"",pending:false};
+    const select=byId("segments"),n=String(r.script.segments.length);
+    if(!next&&!Array.from(select.options).some(o=>o.value===n))select.add(new Option(n+" 个分镜",n));
+    select.value=next?"auto":n;
+    document.querySelector('#duration [data-value="auto"]')?.click();
+    if(next){byId("preview-body").innerHTML=previewEmpty();byId("story").focus()}
+    else{
+      const script=structuredClone(r.script);
+      const cast=state.castDenied?[]:(state.cast??[]).filter(asset=>state.castIds?.includes(asset.id));
+      state.scriptPreview={topic,story,script,cast,visualStyle:r.visualStyle,segmentsMode:"fixed",maxSegments:Number(n),
+        durationMode:"auto",estimatedDurationSec:script.segments.reduce((t,s)=>t+estimatePreviewSegmentDuration(s),0)};
+      renderPreview(state.scriptPreview);
+    }
+    setPreviewStale(false);
+    note.textContent=next?"已继承画风、角色和前情，请补充本集剧情。":"已载入快照，沿用当前模型配置，时长设为自动。";
+  }
+  byId("open-episode").onclick=()=>load(false);
+  byId("next-episode").onclick=()=>load(true);
+}
+function boardStrip(script){
+  return `<div class="board-strip">${script.segments.map((s,i)=>{
+    const names=[...new Set([...(s.cast||[]),...(s.lines||[]).map(l=>l.speaker)])];
+    const actor=state.cast?.find(c=>names.includes(c.name)&&c.imageUrl);
+    const missing=names.filter(n=>!state.cast?.some(c=>c.name===n));
+    return `<button type="button" class="board-frame" draggable="true" data-frame="${i}">
+      ${s.boardId?`<img alt="分镜图" src="/api/materials/${attr(s.boardId)}/file">`:actor?`<img alt="角色参考图" src="${attr(actor.imageUrl)}">`:""}
+      <b>${String(i+1).padStart(2,"0")} · ${estimatePreviewSegmentDuration(s)}s</b>
+      <span>${esc(s.scene||s.narration)}</span><small>${esc(missing.length?"待匹配 "+missing.join("、"):names.join("、")||"空镜 / 旁白")}</small></button>`;
+  }).join("")}</div>`;
+}
+function bindDirector(root){
+  root.querySelector("#team-run").onclick=()=>void runTeam();
+  root.onclick=event=>{
+    const b=event.target.closest("[data-direct]");
+    if(!b)return;
+    const input=document.getElementById("chat-input");
+    if(!input||input.disabled)return toast("请先配置脚本模型，并使用可对话的分镜预览","error");
+    const notes=document.getElementById("series-bible")?.value||"";
+    input.value=(b.dataset.direct+"。角色、服装和场景约束："+notes).slice(0,2000);
+    input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();
+  };
+}
+
+function bindCut(job){
+  const root=document.getElementById("cut-workspace");
+  if(!root)return;
+  const base="/api/videos/"+job.id+"/versions";
+  const segments=job.segments||[];
+  const initial=()=>segments.map((s,index)=>({index,start:0,end:s.durationSec,volume:1}));
+  let audio=[],captions=[],history=[],future=[],playback="";
+  let clips=initial(),music=job.bgm?.volume??0,versions=[];
+  const editable=segments.length&&segments.every(s=>s.renderedFile);
+  function draw(){
+    root.innerHTML=`<div class="card-body"><div class="studio-row"><strong>剪辑与版本</strong>
+      <span class="hint">独立导出，原片保留。字幕跟随已渲染镜头。</span></div>
+      ${editable?`<div class="track-panel">
+      <div class="studio-row"><strong>多轨时间轴</strong>
+      <button data-cut="undo" class="btn btn-sm" ${history.length?"":"disabled"}>撤销</button>
+      <button data-cut="redo" class="btn btn-sm" ${future.length?"":"disabled"}>重做</button>
+      <button data-cut="caption" class="btn btn-sm">＋ 字幕</button>
+      <label class="btn btn-sm">＋ 配音 / 音效<input type="file" accept="audio/*" hidden id="track-file"></label>
+      <button data-cut="save" class="btn btn-sm">保存草稿</button>
+      <button data-cut="load" class="btn btn-sm">载入草稿</button></div>
+      <div class="cut-ruler"></div><div class="track-bars"></div>
+      <div class="track-edit">${audio.map((t,i)=>trackEditor(t,i,"audio")).join("")}${captions.map((t,i)=>trackEditor(t,i,"captions")).join("")}</div></div><div class="cut-table">
+      ${clips.map((c,i)=>`<div class="cut-row" data-pos="${i}">
+      <button class="btn btn-ghost" data-cut="seek">▶ 镜 ${c.index+1}</button>
+      <span class="truncate">${esc(segments[c.index].narration)}</span>
+      <label>入点 <input type="number" min="0" step="0.1" data-prop="start" value="${c.start}"></label>
+      <label>出点 <input type="number" min="0" step="0.1" data-prop="end" value="${c.end}"></label>
+      <label>原声 <input type="range" min="0" max="2" step="0.05" data-prop="volume" value="${c.volume}"></label>
+      <span><button class="btn btn-sm" data-cut="split">分割</button><button class="btn btn-sm" data-cut="up">上移</button><button class="btn btn-sm" data-cut="down">下移</button>
+      <button class="btn btn-sm" data-cut="drop">移除</button></span></div>`).join("")}</div>
+      <div class="studio-row">${job.bgm?`<label>背景音乐 · ${esc(job.bgm.name)} <input id="mix-gain" type="range" min="0" max="1" step=".01" value="${music}"></label>`:""}
+      <button data-cut="reset" class="btn btn-ghost">重置剪辑</button>
+      <button data-cut="export" class="btn btn-primary">导出新版本</button><span id="cut-time"></span></div>`:'<p>当前任务无可用分镜文件。</p>'}
+      <div id="version-player"></div><div id="version-links"></div></div>`;
+    ruler();links();
+    const field=root.querySelector("#track-file");
+    if(field)field.onchange=async()=>{
+      if(!field.files[0]||audio.length>=16)return;
+      try{
+        field.disabled=true;
+        const a=await uploadBgmFile(field.files[0]);
+        remember();audio.push({id:a.id,name:a.name,start:0,end:duration(),offset:0,volume:.65});draw();
+      }catch(err){toast(err.message,"error")}finally{field.disabled=false}
+    };
+  }
+  const duration=()=>Number(clips.reduce((n,c)=>n+c.end-c.start,0).toFixed(3));
+  const snapshot=()=>structuredClone({clips,audio,captions,music});
+  const restore=o=>{clips=structuredClone(o.clips);audio=structuredClone(o.audio||[]);captions=structuredClone(o.captions||[]);music=o.music};
+  function remember(){history.push(snapshot());if(history.length>50)history.shift();future=[]}
+  const draftKey="cut3:"+state.user.id+":"+job.id;
+  function ruler(){
+    if(!editable)return;
+    const rail=root.querySelector(".cut-ruler");rail.replaceChildren();
+    let length=0;
+    let drag;
+    for(const [position,c] of clips.entries()){
+      const block=document.createElement("span");
+      block.textContent=String(c.index+1);
+      block.draggable=true;block.title="拖动镜头排序";
+      block.ondragstart=()=>{drag=position};
+      block.ondragover=e=>e.preventDefault();
+      block.ondrop=e=>{
+        e.preventDefault();if(drag==null||drag===position)return;
+        remember();clips.splice(position,0,clips.splice(drag,1)[0]);draw();
+      };
+      block.style.flexGrow=String(Math.max(.1,c.end-c.start));
+      rail.append(block);length+=c.end-c.start;
+    }
+    const bars=root.querySelector(".track-bars");
+    bars.innerHTML=[...audio,...captions].map((t,i)=>`<div class="track-lane"><span class="${t.id?"sound":"words"}" data-lane="${i}" style="left:${100*t.start/length}%;width:${100*(t.end-t.start)/length}%">${esc(t.name||t.text)}</span></div>`).join("");
+    bars.querySelectorAll("[data-lane]").forEach(b=>b.onpointerdown=e=>{
+      const t=[...audio,...captions][Number(b.dataset.lane)],x=e.clientX,origin=t.start,len=t.end-t.start,w=b.parentElement.clientWidth;
+      remember();b.setPointerCapture(e.pointerId);
+      b.onpointermove=ev=>{
+        t.start=Math.max(0,Math.min(length-len,origin+(ev.clientX-x)*length/w));
+        t.start=Number(t.start.toFixed(2));t.end=Number((t.start+len).toFixed(2));b.style.left=100*t.start/length+"%";
+      };
+      b.onlostpointercapture=()=>draw();
+    });
+    root.querySelector("#cut-time").textContent="预计 "+length.toFixed(1)+" 秒";
+  }
+  function links(){
+    root.querySelector("#version-player").innerHTML=playback?`<h4>已导出版本预览</h4><video controls playsinline preload="metadata" style="background:#151c31;border-radius:14px;width:100%;max-height:60vh" src="${base}/${attr(playback)}"></video>`:"";
+    root.querySelector("#version-links").innerHTML=versions.map((r,i)=>`<div class="studio-row">
+      <strong>${r.edit?"剪辑版":"修改前原片"}</strong>${new Date(Number(r.name.split("-")[0])).toLocaleString()}
+      <button class="btn btn-sm" data-cut="preview" data-id="${i}">回放此版</button>
+      <a class="btn btn-sm" href="${base}/${attr(r.name)}" download>下载 MP4</a>
+      ${r.edit&&editable?'<button class="btn btn-sm" data-cut="restore" data-id="'+i+'">载入剪辑参数</button>':""}</div>`).join("");
+  }
+  root.onfocusin=e=>{if(e.target.matches("input:not([type=file])"))remember()};
+  root.oninput=e=>{
+    const line=e.target.closest("[data-track]");
+    if(line){
+      const t=(line.dataset.track==="audio"?audio:captions)[Number(line.dataset.n)];
+      t[e.target.name]=e.target.name==="text"?e.target.value:Number(e.target.value);
+      ruler();return;
+    }
+    if(e.target.id==="mix-gain")music=Number(e.target.value);
+    const prop=e.target.dataset.prop;
+    if(prop){clips[Number(e.target.closest("[data-pos]").dataset.pos)][prop]=Number(e.target.value);ruler()}
+  };
+  root.onclick=async e=>{
+    const button=e.target.closest("[data-cut]");
+    if(!button)return;
+    const k=button.dataset.cut,i=Number(button.closest("[data-pos]")?.dataset.pos);
+    if(k==="preview"){
+      playback=versions[Number(button.dataset.id)].name;links();
+      const video=root.querySelector("#version-player video");video.scrollIntoView({block:"center"});void video.play().catch(()=>{});return;
+    }
+    if(k==="save"){try{localStorage.setItem(draftKey,JSON.stringify(snapshot()));toast("已保存到本机","success")}catch{toast("本机存储不可用","error")}return}
+    if(k==="load"){
+      const raw=localStorage.getItem(draftKey);if(!raw)return toast("暂无本机草稿","error");
+      const o=JSON.parse(raw);if(!o.clips.every(c=>segments[c.index]))return toast("素材已变化","error");
+      remember();restore(o);draw();return;
+    }
+    if(k==="undo"||k==="redo"){
+      const src=k==="undo"?history:future;
+      if(src.length){(k==="undo"?future:history).push(snapshot());restore(src.pop());draw()}return;
+    }
+    if(!["export","seek"].includes(k))remember();
+    if(k==="caption"&&captions.length<300)captions.push({text:"新字幕",start:0,end:Math.min(3,duration())});
+    if(k==="remove-track"){
+      const line=button.closest("[data-track]");
+      (line.dataset.track==="audio"?audio:captions).splice(Number(line.dataset.n),1);
+    }
+    if(k==="seek"){
+      const player=document.querySelector(".player-card video");
+      if(player){player.currentTime=segments[clips[i].index].startSec+clips[i].start;player.scrollIntoView({block:"center"});}
+      return;
+    }
+    if(k==="export"){
+      if(clips.some(c=>c.start<0||c.end-c.start<.1||c.end>segments[c.index].durationSec+.05))return toast("请核对入点、出点和镜头总时长","error");
+      root.querySelectorAll("button,input").forEach(b=>b.disabled=true);
+      root.querySelector(".track-panel").inert=true;
+      button.textContent="正在合成…";
+      try{const exported=await api(base,{method:"POST",body:snapshot()});playback=exported.name;versions=await api(base);toast("新版本已保存","success")}
+      catch(err){toast(err.message,"error")}
+    }
+    if(k==="restore"){const edit=versions[Number(button.dataset.id)].edit;restore(edit)}
+    if(k==="reset"){audio=[];captions=[];clips=initial();music=job.bgm?.volume??0}
+    if(k==="split"){
+      const c=clips[i];
+      if(clips.length>=120)return toast("最多 120 段","error");
+      const val=prompt("输入原镜头内的分割时间（秒）",((c.start+c.end)/2).toFixed(2));
+      if(val===null)return;
+      const n=Number(val);
+      if(!Number.isFinite(n)||n-c.start<.1||c.end-n<.1)return toast("请在镜头入点和出点之间分割","error");
+      clips.splice(i,1,{...c,end:n},{...c,start:n});
+    }
+    if(k==="drop"&&clips.length>1)clips.splice(i,1);
+    if(k==="up"||k==="down"){const j=i+(k==="up"?-1:1);if(clips[j])[clips[i],clips[j]]=[clips[j],clips[i]]}
+    draw();
+  };
+  draw();api(base).then(rows=>{versions=rows;links()}).catch(e=>toast(e.message,"error"));
+}
+
+document.addEventListener("click",async e=>{
+  const button=e.target.closest("#one-apply");
+  if(!button)return;
+  const field=document.getElementById("one-shared");
+  const apiKey=field.value.trim();
+  if(!apiKey)return toast("请填写 ONE 密钥","error");
+  if(!confirm("将先检查 ONE 模型列表，再替换当前账号的脚本、角色图、视频和配音渠道及密钥。未保存的设置会丢失，是否继续？"))return;
+  button.disabled=true;
+  try{
+    const catalog=await api("/api/settings/script/models",{method:"POST",body:{apiKey}});
+    if(!catalog.models?.length)throw Error("未读取到可用脚本模型，配置未修改");
+    await api("/api/settings",{method:"PUT",body:{
+      script:{provider:"auto",apiKey},imageGen:{provider:"airongce",apiKey},
+      videoGen:{channel:"airongce-seedance",provider:"http",apiKey},tts:{provider:"airongce",apiKey}
+    }});
+    field.value="";state.settings=null;await renderSettings();toast("ONE 渠道已更新，请核对各项模型权限","success");
+  }catch(err){toast(err.message,"error")}finally{button.disabled=false}
+});
+
+async function runTeam(){
+  const preview=state.scriptPreview,chat=ensureScriptChat();
+  if(!preview?.script||chat.pending)return;
+  if(state.previewStale)return toast("请先更新预览","error");
+  if(!state.settings?.script?.apiKeySet)return toast("请先在设置中配置脚本模型","error");
+  const notes=document.getElementById("series-bible")?.value||"";
+  if(notes.length>1750)return toast("协作设定请精简至 1750 字内","error");
+  if(!confirm("将把当前剧本、分镜和跨集设定发给 ONE 脚本模型，按三个角色依次调用，最多 3 次，可能产生费用。结果供预览，不会自动覆盖。"))return;
+  const stages=[
+    ["编剧","保留原剧情，增强开场冲突、人物动机和结尾悬念。返回完整分镜。"],
+    ["导演","按现有分镜设计景别、运镜、转场和人物站位，保留台词。返回完整分镜。"],
+    ["场记","按镜号检查衣着、时间、场景、持物和人物关系的矛盾。只回复检查结果，不改稿。"]
+  ];
+  let script=structuredClone(preview.script);
+  const current=()=>state.scriptPreview===preview&&state.scriptChat===chat&&state.route.name==="create";
+  chat.pending=true;
+  try{
+    for(const [role,goal] of stages){
+      if(!current()||state.previewStale)return;
+      const message=role+"任务："+goal+" 跨集约束："+notes;
+      chat.messages.push({role:"user",text:role+" · "+goal});
+      renderPreview(preview);
+      const data=await api("/api/scripts/refine",{method:"POST",body:{
+        topic:preview.topic,story:preview.story,script,cast:preview.cast??[],
+        settings:{durationMode:preview.durationMode,targetDurationSec:preview.targetDurationSec??15,
+          segmentsMode:"fixed",maxSegments:script.segments.length,visualStyle:preview.visualStyle,dialogue:script.segments.some(s=>s.lines?.length)},
+        messages:[{role:"user",content:message}]
+      }});
+      if(!current())return;
+      if(data.script&&role!=="场记")script=data.script;
+      chat.messages.push({role:"assistant",text:role+" · "+data.reply,...(role!=="场记"&&data.script?{script,review:data.review}:{})});
+    }
+  }catch(error){if(current())toast(error.message,"error")}
+  finally{chat.pending=false;if(current())renderPreview(preview)}
+}
+
+function setLook(id){
+  const status=document.getElementById("look-status");
+  if(id)status.dataset.id=id;
+  else delete status.dataset.id;
+  status.textContent=id?"已锁定 · "+id.slice(0,8):"未锁定";
+}
+function bindDrama(saved){
+  const $=id=>document.getElementById(id);
+  const last=$("last-film"),summary=$("previous-summary"),plan=$("drama-plan");
+  const status=$("drama-status"),stop=$("stop-drama"),links=$("drama-jobs");
+  const post=(path,body)=>api(path,{method:"POST",body});
+  const act=(action,fields)=>post("/api/continuity",{action,...fields});
+  const add=job=>last.add(new Option(job.topic+" · "+formatDate(job.createdAt),job.id));
+  api("/api/videos").then(({jobs})=>jobs.filter(j=>j.state==="succeeded").forEach(add)).catch(()=>last.options[0].text="无成片读取权限");
+  last.onchange=()=>summary.value="";
+  $("clear-look").onclick=()=>setLook();
+  $("apply-summary").onclick=()=>{
+    const story=$("story"),text="前情："+summary.value.trim()+"\n"+story.value;
+    if(!summary.value.trim()||text.length>6000)return toast("请填写前情并确保合计不超过 6000 字","error");
+    story.value=text;story.dispatchEvent(new Event("input"));
+  };
+  let materialIds;
+  const libraryButton=$("project-library");
+  libraryButton.onclick=async()=>{
+    try{
+      const {materials}=await api("/api/materials");
+      assetDialog("项目匹配范围",assetChoices(materials,"material",materialIds||[]),"确定",f=>{
+        materialIds=f.getAll("material");libraryButton.textContent=materialIds.length?"已选 "+materialIds.length+" 项":"全部素材";
+      });
+    }catch(err){toast(err.message,"error")}
+  };
+  let stopped=false,busy=false,requestId="",lastRequest="";
+  stop.onclick=()=>{stopped=true;status.textContent="已停止等待，已发出的请求可能仍在执行"};
+  function guard(){
+    if(stopped||!status.isConnected)throw Error("已停止后续提交");
+  }
+  for(const key of ["freeze-look","analyze-film","plan-drama","run-drama"]){
+    $(key).onclick=async()=>{
+      if(busy)return;
+      busy=true;stopped=false;
+      const controls=Array.from(status.closest("details").querySelectorAll("input,button,select,textarea"));
+      controls.forEach(c=>c.disabled=c!==stop||key==="run-drama");
+      const v=readCreateForm(),notes=$("series-bible").value,model=$("vision-model").value;
+      const series=$("series-title").value.trim(),count=Number($("batch-count").value);
+      const first=Number($("episode-no").value),lookId=$("look-status").dataset.id;
+      const join=$("join-tail").checked,vision=$("auto-analyze").checked;
+      let previous=last.value,context=summary.value.trim();
+      try{
+        if(key==="freeze-look"){
+          const data=await act("freeze",{castIds:v.castIds,notes});guard();
+          setLook(data.lookId);status.textContent="定妆已冻结。修改外观或角色后，请重新锁定。";return;
+        }
+        if(key==="analyze-film"){
+          if(!previous)throw Error("请先选择上一集");
+          if(!confirm("将从成片抽取 5 帧发给 ONE 视觉模型分析，可能计费。继续？"))return;
+          status.textContent="正在分析成片…";
+          const result=await act("analyze",{jobId:previous,model});guard();
+          summary.value=result.summary;status.textContent="请核对前情，抽帧可能遗漏动作或对白。";return;
+        }
+        if(!series||!Number.isInteger(first)||first<1||!Number.isInteger(count)||count<1||count>30||first+count-1>9999)
+          throw Error("请填写剧名、起始集和 1–30 集的制作数量");
+        if(key==="plan-drama"){
+          if(!confirm("向 ONE 提交主题、剧本、前情和设定，生成大纲并替换当前列表，可能计费。继续？"))return;
+          status.textContent="正在规划分集…";
+          const data=await act("outline",{idea:[series,"从第"+first+"集开始",notes,context,v.topic,v.story].join("\n"),count});guard();
+          plan.value=data.items.join("\n");status.textContent="请审核大纲，每行一集。";return;
+        }
+        const items=plan.value.split(/\n/).map(x=>x.trim()).filter(Boolean);
+        if(items.length!==count||items.some(x=>x.length>800))throw Error("请按集数填写大纲，每行一集，每集最多 800 字");
+        if(join&&first>1&&!previous)throw Error("续集接续需要选择上一集成片");
+        if((join||lookId)&&!v.videoGenEnabled)throw Error("请先开启 AI 视频");
+        if(join||lookId){await act("check",{lookId});guard()}
+        const reserve=Math.round(Number($("episode-reserve").value)*100);
+        const budget=Math.round(Number($("project-budget").value)*100);
+        if(!(reserve>0&&budget>0)||reserve*count>budget)throw Error("请填写每集预留和项目预算，预留总额不能超过预算");
+        const settings=await ensureSettings();guard();
+        if(!settings.script.apiKeySet||settings.script.provider==="offline")throw Error("请先配置 ONE 在线剧本模型");
+        const body={series,first,items,materialIds,notes,model,context,previous,join,vision,lookId,reserve,budget,
+          castIds:v.castIds,visualStyle:v.visualStyle,dialogue:v.dialogue,
+          ...(v.durationAuto?{durationMode:"auto"}:{targetDurationSec:v.targetDurationSec}),
+          ...(v.segmentsAuto?{segmentsMode:"auto"}:{maxSegments:v.maxSegments}),
+          subtitlesEnabled:v.subtitlesEnabled,videoGenEnabled:v.videoGenEnabled,videoModel:v.videoGenEnabled?v.videoModel:undefined,
+          aspectRatio:v.aspectRatio,ttsProvider:settings.tts.provider,voice:v.voice||undefined};
+        const fingerprint=JSON.stringify(body);
+        if(lastRequest!==fingerprint){requestId=crypto.randomUUID();lastRequest=fingerprint}
+        if(!confirm("后台制作 "+count+" 集，最多 "+(v.videoGenEnabled?count*v.maxSegments:0)+" 个 AI 镜头，"+(vision?count-1:0)+" 次前情分析。预留合计 ¥"+(reserve*count/100).toFixed(2)+"，以 ONE 实际账单为准，关闭网页后继续。确认提交？"))return;
+        const project=await post("/api/projects",{...body,requestId});
+        if(status.isConnected){status.textContent="已提交 "+project.series;location.hash="#/projects"}
+      }catch(e){status.textContent=e.message+"。请核对已生成的快照和任务，避免重复提交。"}
+      finally{busy=false;controls.forEach(c=>c.disabled=c===stop)}
+    };
+  }
+}
+
+async function renderProjects(){
+  setPage("项目","项目中心");
+  const route=state.route;
+  view.innerHTML=loadingView("正在读取项目…");
+  let busy=false;
+  async function refresh(){
+    if(busy||state.route!==route)return;
+    busy=true;
+    try{
+      const rows=await api("/api/projects");
+      if(state.route!==route)return;
+      const labels={active:"制作中",failed:"需核对",paused:"已暂停",done:"已完成",cancelled:"已取消"};
+      const cash=n=>"¥"+(n/100).toFixed(2);
+      const expanded=new Set([...view.querySelectorAll("details[open]")].map(d=>d.dataset.id));
+      view.innerHTML=`<section class="page-head"><p class="eyebrow">STUDIO 3.1</p><h2>项目中心</h2>
+        <p>共 ${rows.length} 个制作计划 · ${rows.filter(p=>p.state==="active").length} 个进行中。暂停或取消只影响后续集数，已提交的任务会继续。</p>
+        <a class="btn btn-primary" href="#/create">新建剧集</a></section>
+        ${rows.length?"":emptyState("film","还没有后台项目","在创作页展开「跨集衔接与批量制作」，提交分集大纲。已有单片可在任务页查看。")}
+        ${rows.map(p=>{
+          const action=(key,text)=>`<button class="btn btn-sm" data-action="${key}" data-id="${attr(p.id)}">${text}</button>`;
+          const editable=state.permissions.includes("create")&&!["done","cancelled"].includes(p.state);
+          return `<article class="card series-panel"><div class="card-body">
+          <div class="studio-row"><span class="pill pill-brand">${labels[p.state]}</span><strong>${esc(p.series)}</strong>
+          <span>已完成 ${p.completed} / ${p.items.length} 集</span>
+          ${action("assets","项目资产")}
+          ${editable?(p.state==="active"?action("pause","暂停"):action("resume","继续"))+action("cancel","取消后续"):""}</div>
+          <div class="progress mt-8"><div class="progress-bar" style="width:${100*p.completed/p.items.length}%"></div></div>
+          <p class="hint">${formatDate(p.created)} · ${esc(p.route)} · 已归档 ${p.archived} 集</p>
+          <p>已提交预留 ${cash(p.reserved)}　计划 ${cash(p.total)}　预算 ${cash(p.budget)} <small>（非账单）</small></p>
+          ${p.error?`<p role="alert">${esc(p.error)}</p>`:""}
+          <details data-id="${attr(p.id)}" ${expanded.has(p.id)?"open":""}><summary>分集大纲与制作进度</summary>
+          ${p.items.map((item,i)=>`<div class="studio-row"><strong>第 ${p.first+i} 集</strong>
+            ${p.jobs[i]?`<a href="#/jobs/${attr(p.jobs[i].id)}">${statusBadge(p.jobs[i].state)} ${esc(p.jobs[i].progress.message)} →</a>`:"未提交"}
+            <span class="hint">${esc(item)}</span></div>`).join("")}</details></div></article>`;
+        }).join("")}`;
+    }finally{busy=false}
+  }
+  await refresh();
+  if(state.route!==route)return;
+  const controls=async e=>{
+    if(state.route!==route)return;
+    const button=e.target.closest("[data-action][data-id]");
+    if(!button)return;
+    const {action,id}=button.dataset;
+    if(action==="assets"){
+      try{await projectAssets(id);await refresh()}catch(err){toast(err.message,"error")}
+      return;
+    }
+    if(action==="cancel"&&!confirm("取消后续集数？该计划无法再继续，已生成的视频保留。"))return;
+    if(action==="resume"&&!confirm("确认继续后续制作？中断的视觉分析可能再次计费。"))return;
+    button.disabled=true;
+    try{await api("/api/projects",{method:"POST",body:{action,id}});await refresh()}
+    catch(err){toast(err.message,"error")}finally{button.disabled=false}
+  };
+  view.onclick=controls;
+  state.pollTimer=setInterval(()=>refresh().catch(err=>toast(err.message,"error")),5000);
+}
+
+function trackEditor(t,i,type){
+  const input=(name,label,max=86400)=>`<label>${label}<input type="number" min="0" max="${max}" name="${name}" value="${attr(t[name])}" step=".01"></label>`;
+  return `<div class="studio-row" data-track="${type}" data-n="${i}">
+    ${type==="audio"?`<strong>${esc(t.name)}</strong><audio controls preload="none" src="/api/bgm/${encodeURIComponent(t.id)}"></audio>${input("offset","源入点")}${input("volume","音量",2)}`:`<input class="input" name="text" value="${attr(t.text)}" maxlength="300" aria-label="字幕文本">`}
+    ${input("start","开始")}${input("end","结束")}<button class="btn btn-sm" data-cut="remove-track">移除</button></div>`;
+}
+
+function assetDialog(title,content,submit,callback){
+  const dialog=document.createElement("dialog");
+  dialog.className="asset-dialog";
+  dialog.innerHTML=`<form><div class="studio-row"><h3>${esc(title)}</h3><button type="button" class="btn btn-sm">关闭</button></div>
+    ${content}<p role="alert"></p><button class="btn btn-primary">${esc(submit)}</button></form>`;
+  document.body.append(dialog);
+  dialog.onclose=()=>dialog.remove();
+  dialog.querySelector("button").onclick=()=>dialog.close();
+  dialog.querySelector("form").onsubmit=async e=>{
+    e.preventDefault();const button=e.submitter||dialog.querySelector(".btn-primary");button.disabled=true;
+    try{await callback(new FormData(e.target));dialog.close()}
+    catch(err){dialog.querySelector("[role=alert]").textContent=err.message}
+    finally{button.disabled=false}
+  };
+  dialog.showModal();
+  return dialog;
+}
+function assetChoices(list,field,ids,radio=false){
+  return `<div class="asset-grid">${list.map(a=>`<label>
+    ${a.type==="video"?`<video muted preload="metadata" src="${attr(a.url)}"></video>`:a.url||a.imageUrl?`<img loading="lazy" alt="" src="${attr(a.url||a.imageUrl)}">`:""}
+    <span><input type="${radio?"radio":"checkbox"}" name="${field}" value="${attr(a.id)}" ${ids.includes(a.id)?"checked":""}> ${esc(a.title||a.name)}</span></label>`).join("")||"暂无资产，请先在对应库添加。"}</div>`;
+}
+async function projectAssets(id){
+  const [rows,{cast},{materials}]=await Promise.all([api("/api/projects"),api("/api/cast"),api("/api/materials")]);
+  const p=rows.find(r=>r.id===id);
+  if(!p)return;
+  const dialog=assetDialog(p.series+" · 项目资产",`<p>暂停后保存，后续集数使用新选择。未选素材时在全部素材中匹配。已完成镜头保持原样。</p>
+    <h4>角色与道具</h4>${assetChoices(cast,"cast",p.assets.castIds??cast.map(c=>c.id))}
+    <h4>场景、视频与分镜图</h4>${assetChoices(materials,"material",p.assets.materialIds||[])}`,"保存项目资产",async f=>{
+      const castIds=f.getAll("cast");
+      if(p.lookId)castIds.splice(0,castIds.length,...(p.assets.castIds||[]));
+      await api("/api/projects",{method:"POST",body:{action:"assets",id,castIds,materialIds:f.getAll("material")}});
+      toast("项目资产已更新","success");
+    });
+  if(p.lookId)dialog.querySelectorAll('[name="cast"]').forEach(c=>c.disabled=true);
+  if(p.state==="active")dialog.querySelector(".btn-primary").disabled=true;
+}
+
+function bindBoards(root,data){
+  const list=data.script.segments;
+  root.querySelectorAll(".script-segment").forEach((el,i)=>{
+    const shot=list[i];
+    const update=()=>{data.edited=true;if(state.scriptPreview===data)renderPreview(data)};
+    el.querySelector("[data-camera]").onchange=e=>{
+      const field=el.querySelector('[data-preview="shot"]');
+      field.value=[e.target.value,field.value].filter(Boolean).join("，").slice(0,300);
+      field.dispatchEvent(new Event("input",{bubbles:true}));
+    };
+    el.querySelector("[data-seconds]").onchange=e=>{
+      if(e.target.value&&e.target.checkValidity())shot.durationHintSec=Number(e.target.value);
+      else delete shot.durationHintSec;
+      update();
+    };
+    el.querySelectorAll("[data-design]").forEach(btn=>btn.onclick=async()=>{
+      const action=btn.dataset.design;
+      try{
+        if(action==="clear"){delete shot.boardId;update();return}
+        if(action==="choose"){
+          const {materials}=await api("/api/materials");
+          assetDialog("选择镜头画面",assetChoices(materials.filter(m=>m.type==="image"),"image",[shot.boardId],true),"使用此图",f=>{
+            const id=f.get("image");if(!id)throw Error("请选择一张图片");
+            shot.boardId=id;update();
+          });return;
+        }
+        const names=new Set([...(shot.cast||[]),...(shot.lines||[]).map(l=>l.speaker)]);
+        const cast=(state.cast||[]).filter(c=>names.has(c.name)).map(c=>c.name+" "+c.description);
+        const prompt=["电影分镜单幅画面，不要文字和拼贴",data.visualStyle,shot.scene,shot.shot,shot.narration,...cast].filter(Boolean).join("。");
+        assetDialog("镜 "+(i+1)+" · 生成分镜图",`<textarea class="textarea" name="prompt" maxlength="5000" required rows="6">${esc(prompt)}</textarea><p>提交后调用一次 ONE 图片模型，可能计费。图片保存至素材库并绑定本镜。AI 视频将使用它作为首帧，跨集尾帧优先。</p>`,"确认生成",async f=>{
+          const result=await api("/api/storyboards",{method:"POST",body:{prompt:f.get("prompt"),title:(data.topic||"分镜")+" · 镜 "+(i+1)}});
+          shot.boardId=result.id;update();
+        });
+      }catch(err){toast(err.message,"error")}
+    });
+  });
+  const bar=root.querySelector("#board-bar");
+  let from;
+  bar.ondragstart=e=>{from=e.target.closest("[data-frame]")?.dataset.frame};
+  bar.ondragover=e=>e.preventDefault();
+  bar.ondrop=e=>{
+    e.preventDefault();const to=e.target.closest("[data-frame]")?.dataset.frame;
+    if(from==null||to==null||from===to)return;
+    list.splice(Number(to),0,list.splice(Number(from),1)[0]);
+    list.forEach((s,i)=>s.id=i+1);data.edited=true;renderPreview(data);
+  };
+}
+function bindQuality(job){
+  const root=document.getElementById("quality");
+  if(!job.segments?.length)return;
+  const base="/api/videos/"+job.id;
+  root.innerHTML=`<div class="card-body"><strong>成片质检与单镜返修</strong>
+    <p class="hint">每次从起始镜号检查最多 12 镜。本地检测黑场、静帧和静音，视觉模型每镜抽取中间帧。请复核疑似异常。</p>
+    <div class="studio-row"><label>起始镜号 <input type="number" min="1" max="${job.segments.length}" value="1"></label>
+    <input class="input" placeholder="视觉模型 ID，默认脚本模型">
+    <button class="btn" data-scan="local">本地检测</button><button class="btn btn-primary" data-scan="ai">AI 质检</button><button class="btn" data-scan="auto">质检并自动返修一镜</button></div>
+    <div class="qc-report"></div></div>`;
+  const report=root.querySelector(".qc-report");
+  function show(r){
+    if(!r.rows)return;
+    if(job.edit?.finishedAt&&job.edit.finishedAt>r.at){
+      report.textContent="成片修改后，请重新质检。";return;
+    }
+    report.innerHTML=`<p>${formatDate(r.at)} · ${esc(r.model||"本地")} · 视频${r.video?"正常":"缺失"} / 音轨${r.audio?"存在":"缺失"}</p>`+
+      r.rows.map(row=>`<div class="studio-row"><b>镜 ${row.index}</b>
+        <span>${esc([...row.flags,row.issue].filter(Boolean).join(" · ")||"未检出异常")}</span>
+        ${row.fix||row.flags.length||row.issue?`<input class="input" aria-label="修复指令" value="${attr(row.fix||row.issue||"修复黑场或异常静帧，保留人物与场景")}">
+        <button class="btn btn-sm" data-repair="${row.index}">返修画面</button>`:""}</div>`).join("");
+  }
+  async function repair(index,prompt){
+    const seg=job.segments[index-1];
+    const updated=await api(base+"/edit",{method:"POST",body:{segmentIndex:index,prompt,shotPrompt:seg.shotPrompt||seg.narration,shot:seg.shot}});
+    if(root.isConnected){state.job=updated;renderJobView();startEditPolling(job.id)}
+  }
+  let touched=false;
+  api(base+"/quality").then(r=>{if(!touched)show(r)}).catch(err=>toast(err.message,"error"));
+  root.onclick=async e=>{
+    const b=e.target.closest("button");if(!b||b.disabled)return;
+    touched=true;
+    try{
+      if(job.edit?.status==="running")return toast("正在返修，请等待完成","error");
+      if(b.dataset.repair){
+        if(!confirm("将调用一次视频模型重绘此镜，可能计费。原声保留，修改前成片将归档。继续？"))return;
+        b.disabled=true;
+        await repair(Number(b.dataset.repair),b.previousElementSibling.value);
+        return;
+      }
+      const auto=b.dataset.scan==="auto",ai=auto||b.dataset.scan==="ai";
+      if(ai&&!confirm("将向 ONE 发送最多 12 张分镜抽帧和脚本片段进行一次视觉分析。"+(auto?"自动重绘第一个有视觉修复建议的镜头，最多再提交一次视频生成，原声保留、原片归档。":"")+"可能计费，继续？"))return;
+      root.querySelectorAll("button").forEach(c=>c.disabled=true);
+      report.textContent="正在检查画面和音轨…";
+      const result=await api(base+"/quality",{method:"POST",body:{ai,start:Number(root.querySelector("input").value),model:root.querySelector(".input").value}});
+      show(result);
+      if(auto&&root.isConnected){
+        const first=result.rows.find(r=>r.issue&&r.fix);
+        if(first)await repair(first.index,first.fix);
+        else toast("没有需要自动重绘的镜头","success");
+      }
+    }catch(err){report.insertAdjacentHTML("afterbegin","<p>"+esc(err.message)+"</p>")}
+    finally{root.querySelectorAll("button").forEach(c=>c.disabled=false)}
+  };
+}
+
+async function renderOperations(){
+  const route=state.route;
+  setPage("运营","运营后台");
+  view.innerHTML=loadingView("读取运营数据…");
+  const data=await api("/api/operations");
+  if(route!==state.route)return;
+  const sum=key=>data.rows.reduce((n,r)=>n+r[key],0);
+  const money=n=>"¥"+(n/100).toFixed(2);
+  const cards=[["用户",data.rows.length],["项目",sum("projects")],["排队及制作",sum("pending")],["成功",sum("done")],["失败",sum("failed")],["已提交预留",money(sum("reserved"))],["手工净收款",money(data.net)]];
+  view.innerHTML=`<section class="page-head"><p class="eyebrow">STUDIO / OPERATIONS</p>
+    <h2>运营概览</h2><p>任务按现有记录累计。项目预留与手工收退款分别统计，未对接支付渠道或 ONE 账单。</p>
+    <button id="ops-refresh" class="btn btn-sm">刷新数据</button></section>
+    <section class="ops-metrics">${cards.map(([label,value])=>`<article class="card"><small>${label}</small><strong>${value}</strong></article>`).join("")}</section>
+    <section class="card ops-table"><h3>账户与套餐</h3>
+    <p class="hint">按 UTC 自然月统计排队、运行和成功的制作任务。失败释放额度。单镜重绘和分镜图不计入视频任务数。</p>
+    <input id="ops-search" class="input" placeholder="搜索用户名或套餐"><table><thead><tr><th>用户</th><th>套餐</th><th>本月使用 / 上限</th><th>项目</th><th>成功 / 失败</th><th>预留</th><th>管理</th></tr></thead>
+    <tbody>${data.rows.map((r,i)=>`<tr><td>${esc(r.name)} · @${esc(r.username)} ${r.disabled?"（停用）":""}</td><td>${esc(r.plan)}</td>
+      <td>${r.used} / ${r.limit<0?"不限":r.limit}</td><td>${r.projects}</td><td>${r.done} / ${r.failed}</td><td>${money(r.reserved)}</td>
+      <td><button class="btn btn-sm" data-account="${i}">调整 / 记账</button></td></tr>`).join("")}</tbody></table></section>
+    <section class="card ops-table"><h3>近期流水 · 最多 100 条</h3>
+      <table><thead><tr><th>时间</th><th>用户</th><th>套餐 / 额度</th><th>金额</th><th>流水号</th><th>说明</th><th>操作人</th></tr></thead>
+      <tbody>${data.entries.map(e=>`<tr><td>${formatDate(e.at)}</td><td>${esc(data.rows.find(r=>r.id===e.userId)?.username||e.userId)}</td>
+        <td>${esc(e.plan)} / ${e.limit<0?"不限":e.limit}</td><td>${money(e.amount)}</td><td>${esc(e.ref)}</td><td>${esc(e.note)}</td><td>${esc(data.rows.find(r=>r.id===e.by)?.username||e.by)}</td></tr>`).join("")}</tbody></table></section>`;
+  document.getElementById("ops-refresh").onclick=()=>void render();
+  document.getElementById("ops-search").oninput=e=>view.querySelectorAll(".ops-table:first-of-type tbody tr,#ops-search + table tbody tr").forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase()));
+  view.querySelectorAll("[data-account]").forEach(button=>button.onclick=()=>{
+    const user=data.rows[Number(button.dataset.account)];
+    assetDialog("管理 "+user.username,`<div class="ops-form">
+      <label>套餐名称<input class="input" required maxlength="40" name="plan" value="${attr(user.plan)}"></label>
+      <label>月制作数（-1 不限，0 停止新建）<input class="input" required type="number" min="-1" max="1000000" name="limit" value="${user.limit}"></label>
+      <label>实收金额（元，退款填负数，仅改额度填 0）<input class="input" required name="amount" type="number" step=".01" value="0"></label>
+      <label>唯一流水号<input class="input" required name="ref" maxlength="80" value="${crypto.randomUUID()}"></label>
+      <label>调整原因或凭证说明<input class="input" name="note" required maxlength="160"></label></div>`,"确认登记",async form=>{
+        const entry=Object.fromEntries(form);
+        await api("/api/operations",{method:"POST",body:{...entry,userId:user.id,amount:Math.round(Number(entry.amount)*100),limit:Number(entry.limit)}});
+        if(route===state.route)await renderOperations();
+      });
+  });
 }

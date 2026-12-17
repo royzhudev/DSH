@@ -1,3 +1,10 @@
+import {Operations} from "./operations.js";
+import {inspect} from "./quality.js";
+import {AirongceImageProvider} from "../imagegen/airongce.js";
+import {ProjectQueue} from "./projects.js";
+import {randomUUID as continuityId} from "node:crypto";
+import {freezeCast,frozen,assetPath,sample,analyze,outline} from "../continuity.js";
+import {episodes,exportCut,versionDir} from "./studio.js";
 import http from "node:http";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -53,7 +60,7 @@ import { HttpVideoGenProvider, VideoGenPendingError } from "../videogen/http.js"
 import { withEstimatedDurations } from "../script/duration.js";
 import { AUTO_SEGMENTS_MAX } from "../script/auto.js";
 import { buildJobConfig, JobManager, type JobRecord } from "./jobs.js";
-import { PublicMediaHost, publicBaseUrlFromRequest, VIDEO_EXTENSIONS } from "./publicMedia.js";
+import { PublicMediaHost, isPublicHost, publicBaseUrlFromRequest, VIDEO_EXTENSIONS } from "./publicMedia.js";
 import QRCode from "qrcode";
 import {
   PERSONAL_SECTIONS,
@@ -156,6 +163,8 @@ export interface StartedServer extends VideoServer {
 }
 
 interface ServerContext {
+  projects:ProjectQueue;
+  operations:Operations;
   config: AppConfig;
   logger: Logger;
   jobs: JobManager;
@@ -952,6 +961,8 @@ function hasMenuPermission(user: UserRecord, permission: MenuPermission): boolea
 
 /** API 路径所需的菜单权限；admin 表示仅管理员可访问。 */
 function requiredPermission(method: string, pathname: string): MenuPermission | "admin" | null {
+  if(pathname==="/api/operations")return "admin";
+  if(pathname==="/api/storyboards")return "create";
   if (pathname === "/api/users" || pathname.startsWith("/api/users/")) return "admin";
   if (pathname === "/api/settings/platform" || pathname.startsWith("/api/settings/platform/")) return "admin";
   if (pathname === "/api/settings/mail/test") return "admin";
@@ -959,7 +970,10 @@ function requiredPermission(method: string, pathname: string): MenuPermission | 
   if (pathname.startsWith("/api/settings/")) return "settings";
   if (pathname === "/api/materials" || pathname.startsWith("/api/materials/")) return "materials";
   if (pathname === "/api/cast" || pathname.startsWith("/api/cast/")) return "cast";
+  if(pathname==="/api/projects")return method==="GET"?"jobs":"create";
+  if(pathname==="/api/episodes"||pathname==="/api/continuity") return "create";
   if (pathname === "/api/scripts/generate" || pathname === "/api/scripts/refine") return "create";
+  if (pathname.startsWith("/api/videos/") && pathname.endsWith("/resume")) return "create";
   if (pathname === "/api/videos") return method === "POST" ? "create" : "jobs";
   if (pathname.startsWith("/api/videos/") && pathname.endsWith("/publish")) return "publish";
   if (pathname.startsWith("/api/videos/") && pathname.endsWith("/douyin/miniapp")) return "publish";
@@ -1708,8 +1722,8 @@ function parseRefineSettings(
   const maxSegments = segmentsMode === "auto"
     ? AUTO_SEGMENTS_MAX
     : (optionalNumber(raw, "maxSegments", "分镜数量") ?? script.segments.length);
-  if (maxSegments < 1 || maxSegments > 20) {
-    throw new AppError("分镜数量必须在 1 到 20 之间（1 表示一镜到底）", { code: "INVALID_OPTIONS", status: 400 });
+  if (maxSegments < 1 || maxSegments > 120) {
+    throw new AppError("分镜数量必须在 1 到 120 之间（1 表示一镜到底）", { code: "INVALID_OPTIONS", status: 400 });
   }
   return {
     durationMode,
@@ -1822,8 +1836,8 @@ async function handleGenerateScript(
   if (durationMode !== "auto" && (config.script.targetDurationSec < 5 || config.script.targetDurationSec > 600)) {
     throw new AppError("目标时长必须在 5 到 600 秒之间", { code: "INVALID_OPTIONS", status: 400 });
   }
-  if (config.script.maxSegments < 1 || config.script.maxSegments > 20) {
-    throw new AppError("分镜数量必须在 1 到 20 之间（1 表示一镜到底）", { code: "INVALID_OPTIONS", status: 400 });
+  if (config.script.maxSegments < 1 || config.script.maxSegments > 120) {
+    throw new AppError("分镜数量必须在 1 到 120 之间（1 表示一镜到底）", { code: "INVALID_OPTIONS", status: 400 });
   }
   const story = optionalStory(body);
   const castIds = optionalCastIds(body);
@@ -2607,6 +2621,116 @@ async function handleRequest(
     return;
   }
 
+  if(pathname==="/api/operations"&&(method==="GET"||method==="POST")){
+    const {user}=requireContext(ctx,"运营管理");
+    const users=await ctx.users.list();
+    if(method==="POST")ctx.operations.update(await readJsonBody(req),user.id,users);
+    sendJson(res,200,ctx.operations.report(users,ctx.jobs,ctx.projects));return;
+  }
+  if(pathname==="/api/storyboards"&&method==="POST"){
+    const {user}=requireContext(ctx,"分镜图");
+    if(!hasMenuPermission(user,"materials"))throw new AppError("需要素材权限",{status:403});
+    const body=await readJsonBody(req);
+    const prompt=optionalString(body.prompt)?.trim();
+    if(!prompt||prompt.length>5000||ctx.config.imageGen.provider!=="airongce"||!isImageGenEnabled(ctx.config.imageGen))
+      throw new AppError("请填写分镜描述并配置 ONE 图片模型",{status:400});
+    const target=path.join(ctx.config.cacheDir,"boards",continuityId()+".png");
+    await fsp.mkdir(path.dirname(target),{recursive:true});
+    const provider=new AirongceImageProvider(ctx.config.imageGen,ctx.logger,{fetchImpl:ctx.fetchImpl});
+    const image=await provider.generate(prompt,target);
+    try{
+      const material=await ctx.library.add(image.file,{title:optionalString(body.title)?.slice(0,100)||"分镜图",tags:["分镜图"]});
+      sendJson(res,201,{id:material.id});
+    }finally{await fsp.rm(image.file,{force:true})}
+    return;
+  }
+  const qc=/^\/api\/videos\/([a-zA-Z0-9-]+)\/quality$/.exec(pathname);
+  if(qc){
+    const job=requireOwnedJob(ctx,qc[1]!);
+    if(method==="GET"&&job.result){
+      const file=path.join(path.dirname(job.result.videoPath),"quality.json");
+      sendJson(res,200,await fsp.readFile(file,"utf8").then(JSON.parse).catch(()=>({})));return;
+    }
+    if(method==="POST"){
+      const body=await readJsonBody(req);
+      if(body.ai&&!hasMenuPermission(requireContext(ctx,"质检").user,"create"))throw new AppError("需要创作权限",{status:403});
+      sendJson(res,200,await inspect(job,ctx.config,body,ctx.fetchImpl));return;
+    }
+  }
+  if(pathname==="/api/projects"){
+    const {user}=requireContext(ctx,"项目中心");
+    if(method==="GET"){sendJson(res,200,ctx.projects.list(user.id));return}
+    if(method==="POST"){
+      if(!hasMenuPermission(user,"jobs"))throw new AppError("需要任务权限",{status:403});
+      const body=await readJsonBody(req);
+      if(body.action==="assets"){
+        if(!hasMenuPermission(user,"materials")||!hasMenuPermission(user,"cast"))throw new AppError("需要角色和素材权限",{status:403});
+        const ids=optionalCastIds(body)??[];
+        selectCastAssets(await ctx.cast.list(),ids);
+        const library=new Set((await ctx.library.list()).map(m=>m.id));
+        if(!Array.isArray(body.materialIds)||body.materialIds.length>500||body.materialIds.some(id=>!library.has(id)))throw new AppError("素材选择无效",{status:400});
+        sendJson(res,200,ctx.projects.assets(user.id,String(body.id),ids,body.materialIds));return;
+      }
+      if(body.action){
+        sendJson(res,200,ctx.projects.control(user.id,String(body.id),body.action));return;
+      }
+      const options=parseJobOptions(body);
+      if(body.materialIds!==undefined){
+        if(!hasMenuPermission(user,"materials"))throw new AppError("需要素材权限",{status:403});
+        const library=new Set((await ctx.library.list()).map(m=>m.id));
+        if(!Array.isArray(body.materialIds)||body.materialIds.length>500||body.materialIds.some(id=>!library.has(id)))throw new AppError("项目素材无效",{status:400});
+        options.materialIds=body.materialIds;
+      }
+      sendJson(res,202,ctx.projects.create(user.id,ctx.config,body,options,publicBaseUrlFromRequest(req)));return;
+    }
+  }
+  if(pathname==="/api/continuity" && method==="POST"){
+    requireContext(ctx,"剧集连续性");
+    const body=await readJsonBody(req);
+    if(body.action==="check"){
+      const url=ctx.config.videoGen.publicBaseUrl?.trim()||publicBaseUrlFromRequest(req);
+      if(!isAiVideoEnabled(ctx.config.videoGen)||ctx.config.videoGen.channel!=="airongce-seedance"||!url?.startsWith("https://")||!isPublicHost(new URL(url).host))
+        throw new AppError("请配置 ONE 视频密钥和公网 HTTPS 素材地址",{status:400});
+      if(body.lookId)await frozen(ctx.config.castDir,body.lookId);
+      sendJson(res,200,{ok:true});return;
+    }
+    if(body.action==="outline"){
+      sendJson(res,200,{items:await outline(ctx.config,body.idea,body.count)});return;
+    }
+    if(body.action==="freeze"){
+      const ids=optionalCastIds(body);
+      if(!ids?.length)throw new AppError("请先选择角色",{status:400});
+      const lookId=await freezeCast(ctx.config.castDir,selectCastAssets(await ctx.cast.list(),ids),body.notes);
+      sendJson(res,200,{lookId});return;
+    }
+    if(body.action!=="analyze")throw new AppError("未知操作",{status:400});
+    const source=requireOwnedJob(ctx,String(body.jobId));
+    if(source.state!=="succeeded"||!source.result)throw new AppError("请选择已完成的成片",{status:400});
+    sendJson(res,200,{summary:await analyze(ctx.config,source.result.videoPath,body.model)});return;
+  }
+  if(pathname==="/api/episodes" && (method==="GET"||method==="POST")){
+    requireContext(ctx,"管理剧集");
+    sendJson(res,200,await episodes(ctx.config.outputDir,method==="POST"?await readJsonBody(req):undefined));
+    return;
+  }
+  const cuts=/^\/api\/videos\/([a-zA-Z0-9-]+)\/versions(?:\/(\d+-(?:cut|original)-[a-f0-9-]+\.mp4))?$/.exec(pathname);
+  if(cuts){
+    const job=requireOwnedJob(ctx,cuts[1]!);
+    if(!job.result||job.state!=="succeeded")throw new AppError("请等待成片生成",{status:409});
+    const dir=versionDir(job.result.videoPath);
+    if(method==="GET" && cuts[2]){
+      await serveFile(req,res,path.join(dir,cuts[2]),"video/mp4");return;
+    }
+    if(method==="GET"){
+      await fsp.mkdir(dir,{recursive:true});
+      const files=(await fsp.readdir(dir)).filter(name=>/^\d+-(cut|original)-[a-f0-9-]+\.mp4$/.test(name)).sort().reverse();
+      const list=await Promise.all(files.map(async name=>({name,edit:await fsp.readFile(path.join(dir,name+".json"),"utf8").then(JSON.parse).catch(()=>null)})));
+      sendJson(res,200,list);return;
+    }
+    if(method==="POST"&&!cuts[2]){
+      sendJson(res,201,await exportCut(job,await readJsonBody(req),ctx.logger));return;
+    }
+  }
   if (pathname === "/api/videos" && method === "GET") {
     const { user } = requireContext(ctx, "查看任务");
     sendJson(res, 200, { jobs: ctx.jobs.list(user.id).map((job) => ctx.jobs.serialize(job)) });
@@ -2619,7 +2743,32 @@ async function handleRequest(
     const options = parseJobOptions(body);
     // 先验证这次任务实际会用的配置与角色参考图，再入队，避免扣费后才报错。
     const jobConfig = buildJobConfig(ctx.config, options);
-    const selectedCast = selectCastAssets(await ctx.cast.list(), options.castIds);
+    let selectedCast = selectCastAssets(await ctx.cast.list(), options.castIds);
+    let mediaBase=publicBaseUrlFromRequest(req);
+    if(options.script?.segments.some(s=>s.boardId)){
+      if(!hasMenuPermission(requireContext(ctx,"分镜图").user,"materials"))throw new AppError("需要素材权限",{status:403});
+      if(isAiVideoEnabled(jobConfig.videoGen)){
+        mediaBase=jobConfig.videoGen.publicBaseUrl?.trim()||mediaBase;
+        if(!mediaBase?.startsWith("https://")||!isPublicHost(new URL(mediaBase).host))throw new AppError("使用分镜首帧需配置公网 HTTPS 素材地址",{status:400});
+      }
+    }
+    if(body.lookId || body.previousJobId){
+      if(!isAiVideoEnabled(jobConfig.videoGen)||jobConfig.videoGen.channel!=="airongce-seedance")
+        throw new AppError("连续性模式需开启 ONE AI 视频并配置密钥",{status:400});
+      mediaBase=jobConfig.videoGen.publicBaseUrl?.trim()||mediaBase;
+      if(!mediaBase||!mediaBase.startsWith("https://")||!isPublicHost(new URL(mediaBase).host))throw new AppError("ONE 需要公网 HTTPS 图片，请先配置可访问本服务的公网素材地址",{status:400});
+      if(body.lookId){
+        const pack=await frozen(ctx.config.castDir,body.lookId);
+        options.lookId=String(body.lookId);
+        selectedCast=[...pack.assets,...selectedCast.filter(c=>c.kind==="prop")];
+      }
+      if(body.previousJobId){
+        const source=requireOwnedJob(ctx,String(body.previousJobId));
+        if(source.state!=="succeeded"||!source.result)throw new AppError("上一集尚未完成",{status:400});
+        options.tailId=continuityId();
+        await sample(source.result.videoPath,assetPath(ctx.config.castDir,options.tailId,"tail.jpg"),null);
+      }
+    }
     await preflightVideoJob({
       config: jobConfig,
       topic,
@@ -2632,7 +2781,7 @@ async function handleRequest(
       logger: ctx.logger,
     });
     const { user } = requireContext(ctx, "创建任务");
-    const record = ctx.jobs.create(user.id, ctx.config, topic, options, publicBaseUrlFromRequest(req));
+    const record = ctx.jobs.create(user.id, ctx.config, topic, options, mediaBase);
     res.writeHead(202, {
       ...securityHeaders(),
       "content-type": "application/json; charset=utf-8",
@@ -2678,6 +2827,14 @@ async function handleRequest(
     return;
   }
 
+  const resumeMatch = /^\/api\/videos\/([a-zA-Z0-9-]+)\/resume$/.exec(pathname);
+  if(resumeMatch && method==="POST"){
+    const job=requireOwnedJob(ctx,resumeMatch[1]!);
+    const updated=await ctx.jobs.resumeJob(job.id);
+    sendJson(res,202,ctx.jobs.serialize(updated,true));
+    return;
+  }
+
   const jobEdit = /^\/api\/videos\/([a-zA-Z0-9-]+)\/edit$/.exec(pathname);
   if (jobEdit && method === "POST") {
     const record = requireOwnedJob(ctx, jobEdit[1]!);
@@ -2689,6 +2846,12 @@ async function handleRequest(
     const prompt = optionalString(body.prompt) ?? "";
     const shotPrompt = optionalString(body.shotPrompt);
     const shot = optionalString(body.shot);
+    if(!hasMenuPermission(requireContext(ctx,"修改镜头").user,"create"))throw new AppError("需要创作权限",{status:403});
+    if(record.edit?.status!=="running"){
+      record.config.videoGen=structuredClone(ctx.config.videoGen);
+      record.config.video.width=record.result?.video.width??record.config.video.width;
+      record.config.video.height=record.result?.video.height??record.config.video.height;
+    }
     const updated = ctx.jobs.startVideoEdit(record.id, segmentIndex, prompt, shotPrompt, shot);
     res.writeHead(202, {
       ...securityHeaders(),
@@ -2878,7 +3041,15 @@ export function createVideoServer(config: AppConfig, logger: Logger, deps: Serve
     logger,
     listUsers: async () => (await users.list()).map((user) => ({ id: user.id })),
   });
+  const resolveConfig=async(id:string)=>{
+    const actor=await users.findById(id);
+    if(!actor||actor.disabled||!hasMenuPermission(actor,"create"))throw new AppError("账号无法创作",{status:403});
+    return (await workspaces.for(actor)).ensureConfig();
+  };
+  const operations=new Operations(path.join(dataDir,"operations.json"));
   const jobs = new JobManager(config, logger, undefined, publicMedia, {
+    checkQuota:(id,records)=>operations.check(id,records),
+    resolveConfig,concurrency:Number(env.DSH_WORKERS||2),
     skipRestore: true,
     configFor: (userId) => scopedConfigFor(config, userId),
   });
@@ -2899,6 +3070,7 @@ export function createVideoServer(config: AppConfig, logger: Logger, deps: Serve
   const h5Shares = new H5ShareStore(path.join(dataDir, "douyin-h5-shares.json"), logger);
   const webDir = deps.webDir ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
 
+  const projects=new ProjectQueue(path.join(dataDir,"projects-v3"),jobs,resolveConfig,logger,env);
   const ready = (async () => {
     await platformSettings.ensureLoaded();
     const legacyPersonal = await personalSectionsInSettingsFile(config.settingsFile);
@@ -2910,9 +3082,12 @@ export function createVideoServer(config: AppConfig, logger: Logger, deps: Serve
     // 旧版 data/settings.json 里的个人设置已经迁给管理员，不能再留在平台默认配置里。
     await platformSettings.resetPersonalSections(legacyPersonal);
     jobs.reloadPersisted();
+    await jobs.recoverQueued();
+    projects.start();
   })();
 
   const ctx: ServerContext = {
+    operations,projects,
     config,
     logger,
     jobs,
@@ -2969,6 +3144,7 @@ export function createVideoServer(config: AppConfig, logger: Logger, deps: Serve
     h5Shares,
     close: () =>
       new Promise<void>((resolve) => {
+        projects.close();jobs.stop();
         server.close(() => resolve());
         server.closeAllConnections?.();
       }),

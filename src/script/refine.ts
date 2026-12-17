@@ -117,7 +117,7 @@ export async function refineScriptWithModel(options: RefineOptions): Promise<Ref
   const script = normalizeScript(result.script, {
     provider: "assistant",
     topic: options.context.topic,
-    maxSegments: Math.max(1, Math.min(20, options.context.settings.maxSegments ?? options.context.script.segments.length)),
+    maxSegments: Math.max(1, Math.min(120, options.context.settings.maxSegments ?? options.context.script.segments.length)),
   });
   return {
     reply,
