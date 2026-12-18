@@ -87,6 +87,9 @@ function normalizeSegment(raw: unknown, index: number): ScriptSegment {
   const durationHintSec = segment.durationHintSec;
   return {
     id: index + 1,
+    ...(segment.motionOnly===true?{motionOnly:true}:{}),
+    ...(segment.presenter===true?{presenter:true}:{}),
+    ...(typeof segment.boardCastId==="string"&&/^[a-zA-Z0-9]{1,80}$/.test(segment.boardCastId)?{boardCastId:segment.boardCastId}:{}),
     ...(typeof segment.boardId==="string"&&/^[a-zA-Z0-9]{1,80}$/.test(segment.boardId)?{boardId:segment.boardId}:{}),
     narration: narration ?? lines.map((line) => `${line.speaker}：${line.text}`).join(""),
     keywords,

@@ -9,6 +9,7 @@ import type { AppConfig } from "../types.js";
 import { SettingsStore } from "./settings.js";
 
 export interface WorkspaceUserRef {
+  role?:string;
   id: string;
 }
 
@@ -30,6 +31,7 @@ const USER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
 export function scopedConfigFor(base: AppConfig, id: string): AppConfig {
   assertUserId(id);
   const config = structuredClone(base);
+  config.cacheDir = path.join(base.cacheDir, "users", id);
   config.outputDir = path.join(base.outputDir, "users", id);
   config.libraryDir = path.join(base.libraryDir, "users", id);
   config.castDir = path.join(base.castDir, "users", id);
@@ -111,7 +113,15 @@ export class WorkspaceManager {
     const id = assertUserId(user.id);
     const existing = this.cache.get(id);
     if (existing) return existing;
-    const workspace = new UserWorkspace(id, path.join(this.options.dataDir, "users", id), this.options.baseConfig(), {
+    const base=structuredClone(this.options.baseConfig());
+    // 普通用户仅使用个人覆盖中的凭据，不能继承部署环境里的付费密钥。
+    if(user.role==="member"){
+      for(const section of [base.script,base.videoGen,base.tts,base.imageGen,base.lipsync])section.apiKey="";
+      base.script.provider="auto";
+      base.tts.enabled=false;
+      base.lipsync.enabled=false;
+    }
+    const workspace = new UserWorkspace(id, path.join(this.options.dataDir, "users", id), base, {
       cwd: this.options.cwd,
       env: this.options.env,
       logger: this.options.logger,

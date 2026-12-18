@@ -1,8 +1,10 @@
+import {connectOne} from "./one.js";
 import {Operations} from "./operations.js";
 import {inspect} from "./quality.js";
 import {AirongceImageProvider} from "../imagegen/airongce.js";
 import {ProjectQueue} from "./projects.js";
 import {randomUUID as continuityId} from "node:crypto";
+import {referenceShots} from "../reference.js";
 import {freezeCast,frozen,assetPath,sample,analyze,outline} from "../continuity.js";
 import {episodes,exportCut,versionDir} from "./studio.js";
 import http from "node:http";
@@ -27,7 +29,7 @@ import type {
 } from "../types.js";
 import type { Logger } from "../logger.js";
 import { AppError, toErrorMessage } from "../errors.js";
-import { isAiVideoEnabled, isImageGenEnabled } from "../config.js";
+import { supportsLocalBoard, isAiVideoEnabled, isImageGenEnabled } from "../config.js";
 import { isVideoStyleId } from "../video-style.js";
 import { MaterialLibrary, materialType } from "../materials/library.js";
 import { materialTagPool } from "../materials/match.js";
@@ -538,6 +540,22 @@ function parseJobOptions(body: Record<string, unknown>): JobOptions {
   if (body.dialogue === true) options.dialogue = true;
   if (body.script !== undefined && body.script !== null) {
     options.script = normalizeDraftScript(body.script);
+    for(const s of options.script.segments)delete s.motionOnly;
+  }
+  if(body.speechMode!==undefined){
+    const mode=body.speechMode;
+    if(!options.script||!["native","voice","motion"].includes(String(mode))||typeof mode!=="string")
+      throw new AppError("请先确认分镜和声音模式",{status:400});
+    if(mode==="motion"){
+      for(const shot of options.script.segments){
+        if(!shot.shot?.trim()||!shot.boardCastId)throw new AppError("动作镜头需要角色照片和动作描述",{status:400});
+        shot.motionOnly=true;
+        shot.narration=shot.shot;
+        delete shot.presenter;
+        delete shot.lines;
+      }
+    }
+    options.speechMode=mode as JobOptions["speechMode"];
   }
   return options;
 }
@@ -1578,7 +1596,7 @@ async function handleSettingsTest(
         status: 400,
       });
     }
-    const key = settingsTestKey(config, prompt, durationSec);
+    const key = requireContext(ctx,"测试视频").user.id+"|"+settingsTestKey(config, prompt, durationSec);
     // 一次请求内最多等待 3 分钟；超时后任务通常仍在平台侧生成，继续复用而不是重新提交。
     const budgetMs = Math.min(config.videoGen.timeoutMs, 180_000);
     const explicitTaskId = (optionalString(body.resumeTaskId) ?? "").trim();
@@ -2088,7 +2106,7 @@ async function findH5ShareAnyUser(
   shareId: string,
 ): Promise<{ share: DouyinH5Share; store: H5ShareStore } | undefined> {
   for (const view of await ctx.users.list()) {
-    const workspace = await ctx.workspaces.for({ id: view.id });
+    const workspace = await ctx.workspaces.for(view);
     const store = workspace.h5Shares();
     const share = await store.find(shareId);
     if (share) return { share, store };
@@ -2411,6 +2429,16 @@ async function handleRequest(
     return;
   }
 
+  if(pathname==="/api/settings/one" && method==="POST"){
+    assertSameOrigin(req);
+    const {settings,user}=requireContext(ctx,"连接 ONE");
+    const {patch,missing}=await connectOne((await readJsonBody(req)).apiKey,ctx.fetchImpl);
+    const view=await settings.update(patch);
+    ctx.workspaces.invalidate(user.id);
+    sendJson(res,200,{settings:view,missing});
+    return;
+  }
+
   if (pathname === "/api/settings" && method === "PUT") {
     const { settings, user } = requireContext(ctx, "修改设置");
     const body = await readJsonBody(req);
@@ -2687,6 +2715,9 @@ async function handleRequest(
   if(pathname==="/api/continuity" && method==="POST"){
     requireContext(ctx,"剧集连续性");
     const body=await readJsonBody(req);
+    if(body.action==="reference"){
+      sendJson(res,200,{segments:await referenceShots(ctx.config,body,ctx.fetchImpl)});return;
+    }
     if(body.action==="check"){
       const url=ctx.config.videoGen.publicBaseUrl?.trim()||publicBaseUrlFromRequest(req);
       if(!isAiVideoEnabled(ctx.config.videoGen)||ctx.config.videoGen.channel!=="airongce-seedance"||!url?.startsWith("https://")||!isPublicHost(new URL(url).host))
@@ -2743,11 +2774,16 @@ async function handleRequest(
     const options = parseJobOptions(body);
     // 先验证这次任务实际会用的配置与角色参考图，再入队，避免扣费后才报错。
     const jobConfig = buildJobConfig(ctx.config, options);
+    if(options.script?.segments.some(s=>s.presenter) &&
+      (jobConfig.tts.enabled ? jobConfig.tts.provider==="silent" : !isAiVideoEnabled(jobConfig.videoGen)))
+      throw new AppError("口播需要有声配音或 AI 视频同期声",{status:400});
     let selectedCast = selectCastAssets(await ctx.cast.list(), options.castIds);
     let mediaBase=publicBaseUrlFromRequest(req);
-    if(options.script?.segments.some(s=>s.boardId)){
-      if(!hasMenuPermission(requireContext(ctx,"分镜图").user,"materials"))throw new AppError("需要素材权限",{status:403});
-      if(isAiVideoEnabled(jobConfig.videoGen)){
+    if(options.script?.segments.some(s=>s.boardCastId)&&!hasMenuPermission(requireContext(ctx,"角色图").user,"cast"))
+      throw new AppError("需要角色库权限",{status:403});
+    if(options.script?.segments.some(s=>s.boardId||s.boardCastId)){
+      if(options.script.segments.some(s=>s.boardId)&&!hasMenuPermission(requireContext(ctx,"分镜图").user,"materials"))throw new AppError("需要素材权限",{status:403});
+      if(isAiVideoEnabled(jobConfig.videoGen)&&!supportsLocalBoard(jobConfig.videoGen)){
         mediaBase=jobConfig.videoGen.publicBaseUrl?.trim()||mediaBase;
         if(!mediaBase?.startsWith("https://")||!isPublicHost(new URL(mediaBase).host))throw new AppError("使用分镜首帧需配置公网 HTTPS 素材地址",{status:400});
       }
@@ -3039,7 +3075,7 @@ export function createVideoServer(config: AppConfig, logger: Logger, deps: Serve
     cwd,
     env,
     logger,
-    listUsers: async () => (await users.list()).map((user) => ({ id: user.id })),
+    listUsers: async () => users.list(),
   });
   const resolveConfig=async(id:string)=>{
     const actor=await users.findById(id);

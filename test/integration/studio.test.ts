@@ -135,3 +135,55 @@ test("接续首镜只发尾帧，后续镜头使用定妆版本",async t=>{
  assert.equal(requests[1]?.references?.[0]?.url,"https://example.com/0.jpg");
  assert.match(requests[1]!.prompt,/红衣/);
 });
+
+test("素材库为空也能直接使用本账号的角色图拆镜、存档与合成",async t=>{
+ const dir=await makeTempDir();
+ const config=makeTestConfig(dir,{tts:{provider:"silent",enabled:true}});
+ t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+ const {CastLibrary}=await import("../../src/cast/library.js");
+ const clip=path.join(dir,"test.mp4"),image=path.join(dir,"photo.jpg");
+ await generateTestClip(clip,{durationSec:2});
+ await sample(clip,image,0);
+ const actor=await new CastLibrary(config.castDir,silentLogger).add({name:"林",description:"蓝衣",kind:"character",imagePath:image});
+ const script=normalizeDraftScript({title:"海岸",summary:"",segments:[{narration:"林在海边。",cast:["林"],boardCastId:actor.id,keywords:[]}]});
+ assert.equal(script.segments[0]?.boardCastId,actor.id);
+ const result=await runPipeline({config,topic:"海岸",script,logger:silentLogger,castIds:[actor.id]});
+ assert.equal(result.segments[0]?.material?.id,actor.id);
+ assert.ok((await probeMedia(result.videoPath)).hasVideo);
+ await assert.rejects(runPipeline({config,topic:"海岸",script,logger:silentLogger,castIds:[]}),/参考图不可用/);
+});
+
+test("动作复刻使用人物首帧，不朗读动作、不保留源片声音，独立配音不修改个人设置",async t=>{
+  const dir=await makeTempDir();
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const {buildJobConfig}=await import("../../src/server/jobs.js");
+  const {CastLibrary}=await import("../../src/cast/library.js");
+  const {runFfmpeg}=await import("../../src/media/ffmpeg.js");
+  const base=makeTestConfig(dir,{tts:{enabled:true,provider:"airongce",apiKey:"mock"},videoGen:{provider:"http",channel:"airongce-seedance",model:"seedance2.0-mini",apiKey:"mock"}});
+  const config=buildJobConfig(base,{speechMode:"motion"});
+  assert.equal(config.subtitles.enabled,false);
+  assert.equal(config.tts.enabled,false);
+  assert.equal(buildJobConfig(base,{speechMode:"native"}).tts.enabled,false);
+  assert.equal(buildJobConfig(base,{speechMode:"voice"}).tts.fallback,"error");
+  assert.equal(base.tts.enabled,true);
+  const file=path.join(dir,"clip.mp4"),image=path.join(dir,"photo.jpg");
+  await runFfmpeg(["-y","-f","lavfi","-i","color=blue:s=240x320:d=2","-f","lavfi","-i","sine=frequency=600:duration=2","-c:v","libx264","-c:a","aac",file]);
+  await sample(file,image,0);
+  const actor=await new CastLibrary(config.castDir,silentLogger).add({name:"小林",description:"蓝衣",kind:"character",imagePath:image});
+  const script=normalizeDraftScript({title:"动作",summary:"",segments:[{narration:"抬手",shot:"左手慢慢抬起",cast:["小林"],boardCastId:actor.id,motionOnly:true,keywords:[]}]});
+  const result=await runPipeline({config,logger:silentLogger,castIds:[actor.id],topic:"动作",script,videoGenProvider:{
+    name:"mock",model:"test",async generate(request){
+      assert.ok(request.image);
+      assert.equal(request.generateAudio,false);
+      assert.match(request.prompt,/左手慢慢抬起/);
+      assert.doesNotMatch(request.prompt,/同期声/);
+      return {file,durationSec:2,model:"test",provider:"mock"};
+    }
+  }});
+  assert.equal(result.segments[0]?.audioSource,"silent");
+  assert.equal(result.segments[0]?.subtitleCues,0);
+  const pcm=path.join(dir,"track.raw");
+  await runFfmpeg(["-y","-i",result.videoPath,"-vn","-f","s16le",pcm]);
+  const audio=await fs.readFile(pcm);
+  assert.ok(audio.length>1000&&audio.every(byte=>byte===0));
+});

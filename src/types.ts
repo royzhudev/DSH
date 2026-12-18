@@ -36,6 +36,9 @@ export interface DialogueLine {
 
 export interface ScriptSegment {
   boardId?:string;
+  boardCastId?:string;
+  presenter?:boolean;
+  motionOnly?:boolean;
   id: number;
   /** 画外旁白/整段文案；对话模式下由 lines 拼接而来，用于字幕与画面提示。 */
   narration: string;
@@ -158,7 +161,7 @@ export interface SegmentResult {
   voice: string;
   ttsProvider: TtsProviderName;
   /** 配音来源：tts 为配音模型；video 为画面模型直接生成的同期声。 */
-  audioSource?: "tts" | "video";
+  audioSource?: "tts" | "video" | "silent";
   /** 该分镜是否做过口型同步（仅对话分镜会记录）。 */
   lipsync?: "synced" | "unsynced" | "skipped";
   /** 对话模式：本分镜的台词、说话人与音色。 */
@@ -486,6 +489,7 @@ export interface JobOptions {
   /** 自动分镜：不预设镜头数，由脚本模型按剧情决定（受安全上限约束）。 */
   segmentsAuto?: boolean;
   maxSegments?: number;
+  speechMode?:"native"|"voice"|"motion";
   ttsProvider?: TtsProviderName;
   voice?: string;
   /** 对话模式：分镜按人物台词生成，并按说话人分配音色。 */

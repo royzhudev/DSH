@@ -21,7 +21,7 @@ import type { Logger } from "../logger.js";
 import { createJobId, runPipeline } from "../pipeline.js";
 import { AUTO_SEGMENTS_MAX } from "../script/auto.js";
 import { AppError, toErrorMessage } from "../errors.js";
-import { SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../config.js";
+import { isAiVideoEnabled, SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../config.js";
 import { isVideoStyleId } from "../video-style.js";
 import { STORY_MAX_LENGTH } from "../preflight.js";
 import { concatSegments } from "../render/concat.js";
@@ -239,6 +239,17 @@ export function buildJobConfig(config: AppConfig, options: JobOptions): AppConfi
   if (options.allowUnmatched !== undefined) next.materials.allowUnmatched = options.allowUnmatched;
   if (options.videoGenEnabled === false) next.videoGen.provider = "none";
   if (options.videoModel !== undefined) next.videoGen.model = options.videoModel.trim();
+  if(options.speechMode){
+    if(!isAiVideoEnabled(next.videoGen))throw new AppError("请先连接 ONE 视频模型",{status:400});
+    next.videoGen.fallbackToMaterials=false;
+    next.tts.enabled=options.speechMode==="voice";
+    if(next.tts.enabled){
+      if(next.tts.provider!=="airongce"||config.tts.provider!=="airongce"||!next.tts.apiKey)
+        throw new AppError("独立配音需要配置 ONE 配音密钥和音色",{status:400});
+      next.tts.fallback="error";
+    }
+    if(options.speechMode==="motion")next.subtitles.enabled=false;
+  }
   if (options.aspectRatio !== undefined) {
     next.videoGen.ratio = options.aspectRatio;
     if (options.aspectRatio === "16:9") {
