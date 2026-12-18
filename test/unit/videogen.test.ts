@@ -1622,3 +1622,26 @@ test("HTTP 视频：AIRONGCE Seedance 扁平协议、任务查询与带鉴权下
     });
   }
 });
+
+test("ONE Mini 本地单首帧用 image，其他型号仍要求公网图片",async()=>{
+  const dir=await makeTempDir();
+  const file=path.join(dir,"robot.jpg");
+  await generateTestImage(file);
+  const settings={...makeTestConfig(dir).videoGen,channel:"airongce-seedance" as const,
+    protocol:"airongce" as const,baseUrl:"https://one.airongce.com",submitPath:"/v1/videos",
+    model:"seedance2.0-mini",apiKey:"mock",ratio:"16:9",resolution:"480P"};
+  const bodies:Record<string,unknown>[]=[];
+  const fetchImpl:typeof fetch=async(_url,init)=>{
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({error:{message:"test-stop"}},{status:400});
+  };
+  for(const model of ["seedance2.0-mini","seedance2.5"]){
+    const provider=new HttpVideoGenProvider({...settings,model},silentLogger,{fetchImpl});
+    await assert.rejects(provider.generate({prompt:"口播",image:file,durationSec:4,generateAudio:true},dir));
+  }
+  assert.equal(bodies.length,1);
+  assert.match(String(bodies[0].image),/^data:image\/jpeg;base64,/);
+  assert.equal(bodies[0].first_frame_url,undefined);
+  assert.deepEqual(bodies[0].metadata,{generate_audio:true});
+  assert.equal(bodies[0].ratio,"16:9");
+});

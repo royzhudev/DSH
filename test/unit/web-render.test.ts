@@ -135,3 +135,26 @@ test("30 集由浏览器一次提交，丢失响应后重试复用请求编号",
   assert.equal(calls[0][1].requestId,calls[1][1].requestId);
   assert.equal(location.hash,"#/projects");
 });
+
+test("参考视频只在选段内取十帧，越界时也释放本地 URL",async()=>{
+  const source=await fs.readFile("web/js/app.js","utf8");
+  const times:number[]=[];
+  let releases=0;
+  const video={
+    duration:700,videoWidth:640,videoHeight:480,
+    onloadeddata:null as null|(()=>void),onseeked:null as null|(()=>void),
+    load(){this.onloadeddata?.()},removeAttribute(){},
+    set currentTime(t:number){times.push(t);this.onseeked?.()}
+  };
+  const canvas={getContext:()=>({drawImage(){}}),toDataURL:()=>"jpeg"};
+  const sample=new Function("document","URL","file","offset","end",
+    "return (async()=>{"+functionBody(source,"sampleReference")+"})()");
+  const run=(start:number,end:number)=>sample({createElement:(tag:string)=>tag==="video"?video:canvas},
+    {createObjectURL:()=>"blob:sample",revokeObjectURL:()=>releases++},{name:"demo.mp4",size:1024},start,end);
+  const result=await run(620,640);
+  assert.equal(result.duration,20);
+  assert.deepEqual(times,[621,623,625,627,629,631,633,635,637,639]);
+  await assert.rejects(run(620,710),/有效区间/);
+  await assert.rejects(run(0,700),/有效区间/);
+  assert.equal(releases,3);
+});

@@ -56,12 +56,14 @@ export function buildShotPrompt(input: ShotPromptInput): string {
   const details = [
     scene ? `场景：${scene}。` : "",
     shot ? `镜头：${shot}。` : "",
-    content ? `本镜内容：${content}。` : "",
-    variation ? `本镜构图：${variation}。` : "",
+    segment.motionOnly ? "只表演指定动作，人物不说话，不添加文字、字幕或旁白。" : content ? `本镜内容：${content}。` : "",
+    variation && !segment.presenter ? `本镜构图：${variation}。` : "",
     nativeAudio
       ? "同期声：本镜由画面模型直接生成中文语音，角色按本镜台词自然说话，口型与语音同步，保留环境声；不要添加字幕、文字或旁白配音。"
       : "",
-    "不要重复上一镜的画面与机位；每个分镜必须呈现新的动作或信息。",
+    segment.motionOnly ? "保持人物全身可见，镜头稳定，完整呈现动作轨迹。" : segment.presenter
+      ? "单人正面口播，锁定机位、构图、服装与环境光，保持嘴部清晰无遮挡。"+(nativeAudio?"只逐字说出本镜内容，保持相同音色和语速，禁止增删台词。":"自然说话，不添加字幕。")
+      : "不要重复上一镜的画面与机位；每个分镜必须呈现新的动作或信息。",
     ...cast.map(castLine),
     cast.length > 0
       ? "一致性要求：同一人物/道具在本片不同镜头中外观、服装、光线方向保持一致，延续同一部短剧的影像风格。"

@@ -121,7 +121,7 @@ export async function renderSegment(options: RenderSegmentOptions): Promise<Rend
 
   const keepSourceAudio = options.keepSourceAudio === true;
   let sourceHasAudio = false;
-  if (keepSourceAudio && visualPath) {
+  if (keepSourceAudio && !options.segment.motionOnly && visualPath) {
     try {
       sourceHasAudio = (await probeMedia(visualPath)).hasAudio;
     } catch {

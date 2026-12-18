@@ -282,6 +282,13 @@ const SCRIPT_PROVIDERS: ScriptProviderName[] = ["auto", "openai", "offline"];
 const VIDEO_GEN_PROVIDERS = ["none", "http"] as const;
 
 /** AI 画面是否真的可用：启用了 HTTP 供应商并且填写了 API Key，否则走素材库。 */
+/** ONE Mini 单首帧已验证支持 image 数据地址，不推广到多参考图或其他网关。 */
+export function supportsLocalBoard(v:AppConfig["videoGen"]):boolean {
+  return v.channel==="airongce-seedance" && ["airongce","auto"].includes(v.protocol)
+    && v.baseUrl.replace(/\/+$/,"")===AIRONGCE_VIDEO_BASE_URL
+    && v.submitPath==="/v1/videos" && v.model.trim()==="seedance2.0-mini";
+}
+
 export function isAiVideoEnabled(videoGen: AppConfig["videoGen"]): boolean {
   return videoGen.provider === "http" && Boolean(videoGen.apiKey);
 }

@@ -35,7 +35,7 @@ import { CastLibrary, castSummary, resolveCastNames, selectCastAssets } from "./
 import { buildShotPrompt } from "./cast/prompt.js";
 import { videoStyleSuffix } from "./video-style.js";
 import { withEstimatedDurations } from "./script/duration.js";
-import { isAiVideoEnabled, videoGenChannelOption } from "./config.js";
+import { supportsLocalBoard, isAiVideoEnabled, videoGenChannelOption } from "./config.js";
 import { preflightVideoJob } from "./preflight.js";
 import { burnSegmentSubtitles, renderSegment } from "./render/segment.js";
 import { concatSegments } from "./render/concat.js";
@@ -472,17 +472,28 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     });
     const library = options.library ?? new MaterialLibrary(config.libraryDir, logger);
     const materials = (await library.list()).filter(m=>!options.materialIds?.length||options.materialIds.includes(m.id));
-    const boards=new Map<number,{file:string,url:string}>();
+    const characterFrames=new Map<number,{path:string;asset:CastAsset}>();
+    const boards=new Map<number,{file:string,url?:string}>();
     for(const [i,s] of (options.script?.segments||[]).entries()){
-      if(!s.boardId)continue;
-      const image=materials.find(m=>m.id===s.boardId&&m.type==="image");
-      if(!image)throw new Error("分镜图已移除，请重新绑定");
+      if(!s.boardId&&!s.boardCastId)continue;
+      let source:string;
+      if(s.boardCastId){
+        const asset=cast.find(c=>c.id===s.boardCastId);
+        if(!asset?.imageFile)throw new Error("镜 "+(i+1)+" 的参考图不可用，请检查角色选择、定妆版本和参考图");
+        source=path.join(config.castDir,asset.imageFile);
+        characterFrames.set(i,{path:source,asset});
+      }else{
+        const image=materials.find(m=>m.id===s.boardId&&m.type==="image");
+        if(!image)throw new Error("分镜图已移除，请重新绑定");
+        source=path.join(config.libraryDir,image.file);
+      }
       if(isAiVideoEnabled(config.videoGen)&&!(i===0&&tail)){
-        const file=path.join(config.castDir,"storyboards",jobId,i+path.extname(image.file));
-        const url=options.publicMediaUrl?.(file);
-        if(!url?.startsWith("https://"))throw new Error("AI 分镜首帧需要公网 HTTPS 素材地址");
+        const file=path.join(config.castDir,"storyboards",jobId,i+path.extname(source));
+        const local=supportsLocalBoard(config.videoGen);
+        const url=local?undefined:options.publicMediaUrl?.(file);
+        if(!local&&!url?.startsWith("https://"))throw new Error("AI 分镜首帧需要公网 HTTPS 素材地址");
         await fs.mkdir(path.dirname(file),{recursive:true});
-        await fs.copyFile(path.join(config.libraryDir,image.file),file);
+        await fs.copyFile(source,file);
         boards.set(i,{file,url});
       }
     }
@@ -585,7 +596,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         const durationSec = round3(Math.max(config.video.minSegmentSec, Math.min(10, hint)));
         const nativeTts: TtsResult = {
           provider: "silent",
-          voice: "画面模型同期声",
+          voice: segment.motionOnly?"无声动作":"画面模型同期声",
           audioPath: "",
           durationSec,
           sentences: [],
@@ -605,7 +616,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         report({
           stage: "tts",
           percent: Math.round(15 + ((index + 1) / totalSegments) * 35),
-          message: `分镜 ${index + 1}/${totalSegments} 由画面模型生成同期声`,
+          message: segment.motionOnly?"正在安排动作时长":`分镜 ${index + 1}/${totalSegments} 由画面模型生成同期声`,
         });
         continue;
       }
@@ -760,7 +771,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     const referenceImagesSupported = !needsPublicImages || publicImagesReady;
     const castCharacters = cast.filter((asset) => asset.kind === "character");
     const plansWithCast = plans.filter((plan) => plan.cast.some((asset) => asset.kind === "character"));
-    if (videoGen && needsPublicImages && !publicImagesReady && cast.some((asset) => asset.imageFile)) {
+    if (videoGen && needsPublicImages && !publicImagesReady && !boards.size && cast.some((asset) => asset.imageFile)) {
       warnings.push(
         "当前 AI 画面渠道只接受公网参考图，本地角色/道具图不会上传；本次按纯文字生成画面，角色一致性可能下降。需要图生视频，请通过公网域名或公网 IP 访问本控制台，或在设置页填写本服务的「公网素材地址」，程序会把本地角色图以带令牌的只读链接提供给平台。",
       );
@@ -815,7 +826,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         const sameScene = previous && previous.segment.scene === plan.segment.scene;
         const sameShot = previous && previous.segment.shot === plan.segment.shot;
         const variation =
-          previous && sameScene && sameShot
+          plan.segment.presenter || plan.segment.motionOnly ? undefined : previous && sameScene && sameShot
             ? SHOT_VARIATIONS[index % SHOT_VARIATIONS.length]
             : sameShot
               ? SHOT_VARIATIONS[index % SHOT_VARIATIONS.length]
@@ -832,7 +843,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           segment: plan.segment,
           cast: plan.cast,
           ...(variation ? { variation } : {}),
-          ...(useTts ? {} : { nativeAudio: true }),
+          ...(useTts || plan.segment.motionOnly ? {} : { nativeAudio: true }),
           styleSuffix,
         });
         const shotPrompt=[basePrompt,pack?"保持角色脸型、五官、发型和服装颜色款式一致，未出场角色不要入画。"+pack.notes:"",
@@ -852,7 +863,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
               ...(firstFrame?.url ? { imageUrl: firstFrame.url } : {}),
               ...(references.length > 0 ? { references } : {}),
               // 配音关闭时要求 Seedance 直接产出同期声；开启时由 TTS 提供音轨。
-              generateAudio: !useTts,
+              generateAudio: !useTts && !plan.segment.motionOnly,
             },
             path.join(jobDir, "generated"), index+1,
             signal,
@@ -861,13 +872,14 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           plan.imageToVideo = Boolean(firstFrame);
         } catch (error) {
           if (signal?.aborted) throw error;
-          if (pack || (tail&&index===0) || error instanceof ReconcileRequired || !config.videoGen.fallbackToMaterials) throw error;
+          if (plan.segment.presenter || pack || (tail&&index===0) || error instanceof ReconcileRequired || !config.videoGen.fallbackToMaterials) throw error;
           fallbackReason = toErrorMessage(error);
           logger.warn(`分镜 ${index + 1} AI 画面生成失败，回退素材匹配：${fallbackReason}`);
         }
       }
       if (!plan.generated) {
-        const material = materials.find(m=>m.id===plan.segment.boardId)??matchMaterial(plan.segment, materials, {
+        const actor=characterFrames.get(index)?.asset;
+        const material = actor ? {id:actor.id,title:actor.name,type:"image" as const,file:actor.imageFile!,tags:[actor.name],sizeBytes:actor.sizeBytes||0,addedAt:actor.createdAt} : materials.find(m=>m.id===plan.segment.boardId)??matchMaterial(plan.segment, materials, {
           allowUnmatched: config.materials.allowUnmatched,
           usedIds,
         });
@@ -905,6 +917,10 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       // 画面模型生成的片段就是最终时长和音轨来源：以真实时长重排本镜字幕。
       let clipsWithoutAudio = 0;
       for (const plan of plans) {
+        if(plan.segment.presenter){
+          if(!plan.generated?.file || !(await probeMedia(plan.generated.file)).hasAudio)
+            throw new Error("口播镜头 "+plan.segment.id+" 缺少同期声音轨，请开启配音或更换支持声音的视频模型");
+        }
         if (plan.generated?.file) {
           try {
             const clip = await probeMedia(plan.generated.file);
@@ -912,14 +928,14 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
               plan.durationSec = round3(Math.max(config.video.minSegmentSec, clip.durationSec));
               plan.tts = { ...plan.tts, durationSec: plan.durationSec };
             }
-            if (!clip.hasAudio) clipsWithoutAudio += 1;
+            if (!clip.hasAudio&&!plan.segment.motionOnly) clipsWithoutAudio += 1;
           } catch {
             // 读不出时长就沿用脚本估算时长
           }
         } else {
           clipsWithoutAudio += 1;
         }
-        plan.cues = nativeAudioCues(plan.segment, plan.durationSec, config);
+        plan.cues = plan.segment.motionOnly?[]:nativeAudioCues(plan.segment, plan.durationSec, config);
       }
       if (clipsWithoutAudio > 0) {
         warnings.push(
@@ -982,7 +998,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         index: plan.index + 1,
         segment: plan.segment,
         material: plan.material,
-        materialPath: plan.generated?.file,
+        materialPath: plan.generated?.file??characterFrames.get(index)?.path,
         tts: plan.tts,
         durationSec: plan.durationSec,
         cues: plan.cues,
@@ -1136,7 +1152,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         : null,
       voice: plan.tts.voice,
       ttsProvider: plan.tts.provider,
-      audioSource: useTts ? "tts" : "video",
+      audioSource: plan.segment.motionOnly?"silent":useTts ? "tts" : "video",
       ...(plan.renderedFile ? { renderedFile: plan.renderedFile } : {}),
       ...(plan.renderedSha256 ? { renderedSha256: plan.renderedSha256 } : {}),
       ...(segmentLipsync.has(plan.index) ? { lipsync: segmentLipsync.get(plan.index) } : {}),

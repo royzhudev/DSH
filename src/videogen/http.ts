@@ -1,6 +1,6 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { AIRONGCE_VIDEO_MODEL_OPTIONS, SEEDANCE_MODEL_OPTIONS } from "../config.js";
+import { supportsLocalBoard, AIRONGCE_VIDEO_MODEL_OPTIONS, SEEDANCE_MODEL_OPTIONS } from "../config.js";
 import type { GeneratedClip, VideoGenProvider, VideoGenRequest, VideoGenSettings } from "../types.js";
 import type { Logger } from "../logger.js";
 import { AppError, toErrorMessage } from "../errors.js";
@@ -491,13 +491,13 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         prompt: request.prompt,
         duration,
         resolution,
-        ratio: image && selectedReferences.length === 0 ? "adaptive" : ratio,
+        ratio: image && !image.startsWith("data:") && selectedReferences.length === 0 ? "adaptive" : ratio,
         metadata: { generate_audio: request.generateAudio === true },
         // 多图参考和首帧互斥；有参考图时优先保证人物一致性。
         ...(selectedReferences.length > 0
           ? { images: selectedReferences.map((reference) => reference.image) }
           : image
-            ? { first_frame_url: image }
+            ? image.startsWith("data:") ? { image } : { first_frame_url: image }
             : {}),
       };
     }
@@ -843,7 +843,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       this.protocol() === "seedance" || this.protocol() === "airongce";
     if (publicOnlyProtocol) {
       const localInputs = [
-        ...(requestedImageUrl || !request.image || isHttpUrl(request.image) ? [] : [request.image]),
+        ...(requestedImageUrl || !request.image || isHttpUrl(request.image) || (supportsLocalBoard(this.settings) && !references.length) ? [] : [request.image]),
         ...references
           .filter((reference) => !reference.url && !isHttpUrl(reference.file))
           .map((reference) => reference.file),
