@@ -1,10 +1,18 @@
-import {connectOne} from "./one.js";
+import {transcribe} from "./transcribe.js";
+import {commerce,translateCaptions} from "./commerce.js";
+import {advise,mixNotes} from "../creation/assistant.js";
+import {produce} from "../creation/producer.js";
+import {delivery} from "./delivery.js";
+import {drafts} from "./drafts.js";
+import {AIRONGCE_SCRIPT_BASE_URL as oneBase} from "../config.js";
+import {connectOne,readModels} from "./one.js";
 import {Operations} from "./operations.js";
 import {inspect} from "./quality.js";
 import {AirongceImageProvider} from "../imagegen/airongce.js";
 import {ProjectQueue} from "./projects.js";
 import {randomUUID as continuityId} from "node:crypto";
-import {referenceShots} from "../reference.js";
+import {direct} from "../creation/director.js";
+import {referenceShots,referenceStructure} from "../reference.js";
 import {freezeCast,frozen,assetPath,sample,analyze,outline} from "../continuity.js";
 import {episodes,exportCut,versionDir} from "./studio.js";
 import http from "node:http";
@@ -488,6 +496,14 @@ function optionalCastIds(body: Record<string, unknown>): string[] | undefined {
 
 function parseJobOptions(body: Record<string, unknown>): JobOptions {
   const options: JobOptions = {};
+  if(body.soundPlan){
+    const notes=mixNotes.safeParse(body.soundPlan);
+    if(!notes.success)throw new AppError("请重新生成声音方案",{status:400});
+    options.soundPlan=notes.data;
+  }
+  if(body.localCheck===true)options.localCheck=true;
+  if(typeof body.plannedCents==="number"&&Number.isSafeInteger(body.plannedCents)&&body.plannedCents>=0&&body.plannedCents<=100000000)
+    options.plannedCents=body.plannedCents;
   const durationMode = optionalDurationMode(body);
   if (durationMode === "auto") options.durationAuto = true;
   else {
@@ -548,7 +564,7 @@ function parseJobOptions(body: Record<string, unknown>): JobOptions {
       throw new AppError("请先确认分镜和声音模式",{status:400});
     if(mode==="motion"){
       for(const shot of options.script.segments){
-        if(!shot.shot?.trim()||!shot.boardCastId)throw new AppError("动作镜头需要角色照片和动作描述",{status:400});
+        if(!shot.shot?.trim()||!(shot.boardCastId||shot.boardId))throw new AppError("动作镜头需要角色照片和动作描述",{status:400});
         shot.motionOnly=true;
         shot.narration=shot.shot;
         delete shot.presenter;
@@ -979,6 +995,8 @@ function hasMenuPermission(user: UserRecord, permission: MenuPermission): boolea
 
 /** API 路径所需的菜单权限；admin 表示仅管理员可访问。 */
 function requiredPermission(method: string, pathname: string): MenuPermission | "admin" | null {
+  if(pathname==="/api/drafts"||pathname.startsWith("/api/drafts/"))return "create";
+  if(pathname==="/api/commerce")return "materials";
   if(pathname==="/api/operations")return "admin";
   if(pathname==="/api/storyboards")return "create";
   if (pathname === "/api/users" || pathname.startsWith("/api/users/")) return "admin";
@@ -2429,6 +2447,23 @@ async function handleRequest(
     return;
   }
 
+  if(pathname==="/api/settings/capabilities" && method==="POST"){
+    assertSameOrigin(req);
+    requireContext(ctx,"检查 ONE 模型");
+    const {script,videoGen,imageGen,tts}=ctx.config;
+    const key=script.apiKey;
+    if(!key||script.baseUrl.replace(/\/+$/,"")!==oneBase||videoGen.channel!=="airongce-seedance"||videoGen.apiKey!==key)
+      throw new AppError("请先连接个人统一 ONE 密钥",{status:400});
+    const {ids}=await readModels(key,ctx.fetchImpl);
+    const check=(model:string,shared=true)=>shared?(ids.has(model)?"可见":"未列出"):"未检测";
+    sendJson(res,200,{models:{
+      脚本:check(script.model),视频:check(videoGen.model),识图:check("qwen3-vl-plus"),
+      生图:check(imageGen.model,imageGen.apiKey===key&&imageGen.provider==="airongce"),
+      配音:check(tts.model,tts.apiKey===key&&tts.provider==="airongce")
+    }});
+    return;
+  }
+
   if(pathname==="/api/settings/one" && method==="POST"){
     assertSameOrigin(req);
     const {settings,user}=requireContext(ctx,"连接 ONE");
@@ -2582,6 +2617,15 @@ async function handleRequest(
   }
 
 
+  if(pathname==="/api/commerce"&&(method==="GET"||method==="PUT")){
+    requireContext(ctx,"商品库");
+    if(method==="GET")sendJson(res,200,await commerce(ctx.config.outputDir));
+    else{
+      const images=new Set((await ctx.library.list()).filter(m=>m.type==="image").map(m=>m.id));
+      sendJson(res,200,await commerce(ctx.config.outputDir,await readJsonBody(req),images));
+    }
+    return;
+  }
   if (pathname === "/api/materials" && method === "GET") {
     const materials = await ctx.library.list();
     sendJson(res, 200, {
@@ -2672,6 +2716,12 @@ async function handleRequest(
     }finally{await fsp.rm(image.file,{force:true})}
     return;
   }
+  const asr=/^\/api\/videos\/([a-zA-Z0-9-]+)\/transcribe$/.exec(pathname);
+  if(asr&&method==="POST"){
+    const job=requireOwnedJob(ctx,asr[1]!);
+    if(!hasMenuPermission(requireContext(ctx,"转写").user,"create"))throw new AppError("需要创作权限",{status:403});
+    sendJson(res,200,await transcribe(job,ctx.config,await readJsonBody(req),ctx.fetchImpl));return;
+  }
   const qc=/^\/api\/videos\/([a-zA-Z0-9-]+)\/quality$/.exec(pathname);
   if(qc){
     const job=requireOwnedJob(ctx,qc[1]!);
@@ -2712,9 +2762,32 @@ async function handleRequest(
       sendJson(res,202,ctx.projects.create(user.id,ctx.config,body,options,publicBaseUrlFromRequest(req)));return;
     }
   }
+  const draftRoute=/^\/api\/drafts(?:\/([a-f0-9-]+))?$/.exec(pathname);
+  if(draftRoute){
+    requireContext(ctx,"管理草稿");
+    sendJson(res,200,await drafts(ctx.config.outputDir,method,draftRoute[1],method==="PUT"?await readJsonBody(req):undefined));
+    return;
+  }
   if(pathname==="/api/continuity" && method==="POST"){
     requireContext(ctx,"剧集连续性");
     const body=await readJsonBody(req);
+    if(body.action==="sound"||body.action==="revision"){
+      sendJson(res,200,await advise(ctx.config,body,ctx.fetchImpl));return;
+    }
+    if(body.action==="translateCaptions"){
+      sendJson(res,200,await translateCaptions(ctx.config,body,ctx.fetchImpl));return;
+    }
+    if(body.action==="produce"){
+      const {user}=requireContext(ctx,"自动制片");
+      const assets=body.assets===true&&hasMenuPermission(user,"cast")?await ctx.cast.list():[];
+      sendJson(res,200,await produce(ctx.config,body,assets,ctx.fetchImpl));return;
+    }
+    if(body.action==="director"||body.action==="campaign"){
+      sendJson(res,200,{plans:await direct(ctx.config,body,ctx.fetchImpl)});return;
+    }
+    if(body.action==="structure"){
+      sendJson(res,200,{sections:await referenceStructure(ctx.config,body,ctx.fetchImpl)});return;
+    }
     if(body.action==="reference"){
       sendJson(res,200,{segments:await referenceShots(ctx.config,body,ctx.fetchImpl)});return;
     }
@@ -2726,7 +2799,7 @@ async function handleRequest(
       sendJson(res,200,{ok:true});return;
     }
     if(body.action==="outline"){
-      sendJson(res,200,{items:await outline(ctx.config,body.idea,body.count)});return;
+      sendJson(res,200,{items:await outline(ctx.config,body.idea,body.count,ctx.fetchImpl)});return;
     }
     if(body.action==="freeze"){
       const ids=optionalCastIds(body);
@@ -2742,6 +2815,15 @@ async function handleRequest(
   if(pathname==="/api/episodes" && (method==="GET"||method==="POST")){
     requireContext(ctx,"管理剧集");
     sendJson(res,200,await episodes(ctx.config.outputDir,method==="POST"?await readJsonBody(req):undefined));
+    return;
+  }
+  const deliver=/^\/api\/videos\/([a-zA-Z0-9-]+)\/delivery\/(portrait|landscape|square)(-smart)?$/.exec(pathname);
+  if(deliver&&(method==="POST"||method==="GET")){
+    const job=requireOwnedJob(ctx,deliver[1]!);
+    if(!job.result||job.state!=="succeeded"||job.edit?.status==="running")throw new AppError("请等待成片生成",{status:409});
+    const file=await delivery(job.result.videoPath,deliver[2]!,method==="POST",!!deliver[3]);
+    if(method==="POST")sendJson(res,200,{url:pathname});
+    else await serveFile(req,res,file,"video/mp4");
     return;
   }
   const cuts=/^\/api\/videos\/([a-zA-Z0-9-]+)\/versions(?:\/(\d+-(?:cut|original)-[a-f0-9-]+\.mp4))?$/.exec(pathname);
@@ -2772,8 +2854,42 @@ async function handleRequest(
     const body = await readJsonBody(req);
     const topic = requireTopic(body.topic);
     const options = parseJobOptions(body);
+    if(body.requestId!==undefined){
+      if(typeof body.requestId!=="string"||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(body.requestId))
+        throw new AppError("无效的任务提交编号",{status:400});
+      const {user}=requireContext(ctx,"核对提交记录");
+      options.submission={id:body.requestId,digest:sha256(JSON.stringify(body))};
+      const prior=ctx.jobs.priorSubmission(user.id,options.submission);
+      if(prior){sendJson(res,202,ctx.jobs.serialize(prior));return}
+    }
     // 先验证这次任务实际会用的配置与角色参考图，再入队，避免扣费后才报错。
     const jobConfig = buildJobConfig(ctx.config, options);
+    if(body.trialIndex!==undefined||body.reuse!==undefined){
+      const {user}=requireContext(ctx,"试拍");
+      if(!hasMenuPermission(user,"jobs"))throw new AppError("需要任务权限",{status:403});
+      const shots=options.script?.segments;
+      if(!shots||!isAiVideoEnabled(jobConfig.videoGen)||body.previousJobId||body.lookId)
+        throw new AppError("试片需要已确认的 AI 分镜，暂不支持跨集锁定和接续",{status:400});
+      if(body.trialIndex!==undefined){
+        const index=body.trialIndex;
+        if(typeof index!=="number"||!Number.isInteger(index)||!shots[index]||body.reuse)
+          throw new AppError("请指定一个有效镜头",{status:400});
+        const shot=shots[index];
+        const seconds=Math.min(10,Math.max(4,Math.ceil(shot.durationHintSec||5)));
+        options.trial={index,total:shots.length,seconds,previousShot:shots[index-1]?.shot};
+        options.script!.segments=[shot];
+      }else{
+        if(!body.reuse||typeof body.reuse!=="object"||Array.isArray(body.reuse))throw new AppError("试片选择无效",{status:400});
+        options.reuse={};
+        for(const [k,id] of Object.entries(body.reuse)){
+          if(!/^(0|[1-9]\d{0,2})$/.test(k)||!shots[Number(k)]||typeof id!=="string")throw new AppError("试片镜号无效",{status:400});
+          const source=requireOwnedJob(ctx,id);
+          if(source.userId!==user.id||source.state!=="succeeded"||source.options.trial?.index!==Number(k))
+            throw new AppError("试片尚未完成或镜号不符",{status:409});
+          options.reuse[k]=source.id;
+        }
+      }
+    }
     if(options.script?.segments.some(s=>s.presenter) &&
       (jobConfig.tts.enabled ? jobConfig.tts.provider==="silent" : !isAiVideoEnabled(jobConfig.videoGen)))
       throw new AppError("口播需要有声配音或 AI 视频同期声",{status:400});
@@ -2883,6 +2999,9 @@ async function handleRequest(
     const shotPrompt = optionalString(body.shotPrompt);
     const shot = optionalString(body.shot);
     if(!hasMenuPermission(requireContext(ctx,"修改镜头").user,"create"))throw new AppError("需要创作权限",{status:403});
+    if(body.expectedEdit!==undefined && body.expectedEdit!==(record.edit?.startedAt??"")){
+      throw new AppError("该成片已有新的返修记录，请刷新后再修改",{code:"EDIT_CHANGED",status:409});
+    }
     if(record.edit?.status!=="running"){
       record.config.videoGen=structuredClone(ctx.config.videoGen);
       record.config.video.width=record.result?.video.width??record.config.video.width;

@@ -50,7 +50,7 @@ export async function archiveVideo(video:string){
 }
 const timing={start:z.number().min(0).max(86400),end:z.number().positive().max(86400)};
 const cut=z.object({
-  audio:z.array(z.object({...timing,id:z.string().max(100),name:z.string().max(200),volume:z.number().min(0).max(2),offset:z.number().min(0).max(86400)})).max(16).default([]),
+  audio:z.array(z.object({...timing,follow:z.number().int().min(0).max(119).optional(),id:z.string().max(100),name:z.string().max(200),volume:z.number().min(0).max(2),offset:z.number().min(0).max(86400)})).max(16).default([]),
   captions:z.array(z.object({...timing,text:z.string().trim().min(1).max(300)})).max(300).default([]),
   music:z.number().min(0).max(1),clips:z.array(z.object({
  index:z.number().int().min(0),start:z.number().min(0),end:z.number().positive(),volume:z.number().min(0).max(2)

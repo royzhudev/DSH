@@ -4,13 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#121425" />
-    <title>融策 AI STUDIO 3.1 · 视频创作智能体</title>
+    <title>融策 AI STUDIO 4.1.11 · 视频创作智能体</title>
     <meta
       name="description"
       content="输入主题，自动生成脚本、匹配素材或 AI 画面、合成配音与字幕，并剪辑为竖屏成片。"
     />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css?v=20261218-cast" />
+    <link rel="stylesheet" href="/styles.css?v=studio4111" />
   </head>
   <body class="auth-locked">
     <div class="auth-screen" id="auth-screen">
@@ -19,23 +19,26 @@
 
     <div class="app-shell" id="app-shell">
       <aside class="sidebar">
-        <a class="brand" href="#/create" aria-label="融策 AI STUDIO 3.1首页">
+        <a class="brand" href="#/home" aria-label="融策 AI STUDIO 4.1.11首页">
           <span class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none">
               <path d="M8 5.5v13l10-6.5-10-6.5Z" fill="currentColor" />
             </svg>
           </span>
           <span class="brand-text">
-            <strong>融策 AI STUDIO 3.1</strong>
+            <strong>融策 AI STUDIO 4.1.11</strong>
             <small>AI VIDEO STUDIO</small>
           </span>
         </a>
 
         <nav class="nav" id="nav" aria-label="主导航">
+          <a href="#/home" data-nav="home"><span class="nav-icon" data-icon="layers"></span><span>工作台首页</span></a>
           <a href="#/create" data-nav="create">
             <span class="nav-icon" data-icon="spark"></span>
-            <span>创作</span>
+            <span>创作大厅</span>
           </a>
+          <details id="create-menu" hidden><summary>按类型创作</summary><div></div></details>
+          <a href="#/templates" data-nav="templates"><span class="nav-icon" data-icon="image"></span><span>模板中心</span></a>
           <a href="#/projects" data-nav="projects">
             <span class="nav-icon" data-icon="film"></span>
             <span>项目中心</span>
@@ -49,6 +52,7 @@
             <span class="nav-icon" data-icon="users"></span>
             <span>角色库</span>
           </a>
+          <a href="#/commerce" data-nav="commerce"><span class="nav-icon" data-icon="box"></span><span>广告生产中心</span></a>
           <a href="#/materials" data-nav="materials">
             <span class="nav-icon" data-icon="image"></span>
             <span>素材库</span>
@@ -107,6 +111,6 @@
     </div>
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
-    <script type="module" src="/js/app.js?v=20261218-cast"></script>
+    <script type="module" src="/js/app.js?v=studio4111"></script>
   </body>
 </html>

@@ -1,3 +1,4 @@
+import {inspect} from "./quality.js";
 import {archiveVideo} from "./studio.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -348,7 +349,20 @@ export class JobManager {
     this.loadPersisted();
   }
 
+  priorSubmission(userId:string,submission:JobOptions["submission"]):JobRecord|undefined{
+    if(!submission)return;
+    for(const record of this.jobs.values()){
+      if(record.userId!==userId||record.options.submission?.id!==submission.id)continue;
+      if(record.options.submission.digest!==submission.digest)
+        throw new AppError("提交编号已用于其他内容，请先核对任务列表",{status:409,code:"SUBMISSION_CHANGED"});
+      return record;
+    }
+  }
+
   create(userId: string, config: AppConfig, topic: string, jobOptions: JobOptions = {}, publicBaseUrl?: string): JobRecord {
+    // Recheck after asynchronous preflight, in the same turn as queue insertion.
+    const prior=this.priorSubmission(userId,jobOptions.submission);
+    if(prior)return prior;
     this.options.checkQuota?.(userId,this.list(userId));
     validateOptions(jobOptions, config);
     const jobConfig = buildJobConfig(config, jobOptions);
@@ -1094,6 +1108,7 @@ export class JobManager {
             logger: this.logger,
             jobId: id,
             story: record.options.story,
+            trial:record.options.trial,reuse:record.options.reuse,
             materialIds:record.options.materialIds,
             castIds: record.options.castIds,
             lookId:record.options.lookId,tailId:record.options.tailId,
@@ -1110,10 +1125,18 @@ export class JobManager {
               record.progress = progress;
             },
           });
+          let message="成片已生成";
+          if(record.options.localCheck&&!record.options.trial){
+            record.progress={stage:"done",percent:99,message:"正在执行本地质检"};
+            try{
+              const report=await inspect({...record,result,state:"succeeded"},record.config,{ai:false,all:true});
+              message+=" · 已检查 "+report.rows.length+" 镜，"+report.rows.filter(r=>r.flags.length).length+" 镜需复核";
+            }catch{message+=" · 本地质检未完成，可在详情页重试"}
+          }
           record.result = result;
           record.state = "succeeded";
           record.finishedAt = new Date().toISOString();
-          record.progress = { stage: "done", percent: 100, message: "成片已生成" };
+          record.progress = { stage: "done", percent: 100, message };
           await this.persistSafely(record);
           this.logger.info(`任务完成：${id}（${result.durationSec.toFixed(1)}s）`);
         } catch (error) {

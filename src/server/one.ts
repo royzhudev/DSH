@@ -3,7 +3,7 @@ import { AppError } from "../errors.js";
 import { DEFAULT_AIRONGCE_IMAGE_MODEL } from "../imagegen/models.js";
 import { DEFAULT_AIRONGCE_TTS_MODEL } from "../tts/airongce.js";
 
-export async function connectOne(value:unknown, send=fetch) {
+export async function readModels(value:unknown, send=fetch) {
   const apiKey=typeof value==="string"?value.trim():"";
   if(!apiKey||apiKey.length>512||/\s/.test(apiKey))
     throw new AppError("请填写完整的个人 ONE 密钥",{status:400});
@@ -20,6 +20,11 @@ export async function connectOne(value:unknown, send=fetch) {
   }
   const rows=(catalog as {data?:unknown})?.data;
   const ids=new Set<string>(Array.isArray(rows)?rows.map(row=>row?.id).filter(id=>typeof id==="string"):[]);
+  return {ids,apiKey};
+}
+
+export async function connectOne(value:unknown, send=fetch) {
+  const {ids,apiKey}=await readModels(value,send);
   const video="seedance2.0-mini",vision="qwen3-vl-plus";
   if(!ids.has(video))throw new AppError("此密钥未开通 seedance2.0-mini，无法直接使用本地角色图。请调整 ONE 模型权限或在设置中手动选用其他模型。",{status:400});
   const script=[AIRONGCE_SCRIPT_DEFAULT_MODEL,vision,"qwen3.5-flash","deepseek-v4-pro"].find(id=>ids.has(id));
