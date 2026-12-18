@@ -1,3 +1,4 @@
+import {reuseTrial,saveTrial,trialKey,type TrialPlan} from "./videogen/trial.js";
 import {generateOnce, ReconcileRequired} from "./videogen/checkpoint.js";
 import path from "node:path";
 import {assetPath,frozen} from "./continuity.js";
@@ -100,6 +101,8 @@ function nativeAudioCues(segment: ScriptSegment, durationSec: number, config: Ap
 }
 
 export interface RunPipelineOptions {
+  trial?:TrialPlan;
+  reuse?:Record<string,string>;
   materialIds?:string[];
   lookId?:string;
   tailId?:string;
@@ -497,6 +500,12 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         boards.set(i,{file,url});
       }
     }
+    const reused=new Map<number,GeneratedClip>();
+    const keyFor=(i:number)=>trialKey(config,normalizedTopic,options.visualStyle,options.script!.segments[i],options.trial?.index??i,cast,boards.get(i)?.file);
+    for(const [key,id] of Object.entries(options.reuse??{})){
+      const i=Number(key);
+      reused.set(i,await reuseTrial(config.outputDir,id,await keyFor(i),jobDir,i));
+    }
     const scriptProvider = options.scriptProvider ?? createScriptProvider(config, logger);
     const scriptRequest = {
       topic: normalizedTopic,
@@ -591,7 +600,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           );
         }
         const hint =
-          segment.durationHintSec ??
+          options.trial?.seconds ?? segment.durationHintSec ??
           Math.ceil(targetDurationSec / Math.max(1, totalSegments));
         const durationSec = round3(Math.max(config.video.minSegmentSec, Math.min(10, hint)));
         const nativeTts: TtsResult = {
@@ -822,14 +831,21 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         // 角色参考图是“人设定妆照”，不是每个分镜的首帧。所有镜头都拿同一张图做首帧，
         // 生成结果会像同一个镜头重复播放。只让第 1 镜定调，其余镜头按剧本文字生成不同画面。
         const firstFrame = boards.get(index)??(tail && index===0 ? {file:tail,url:options.publicMediaUrl?.(tail)} : referenceImagesSupported && index === 0 ? primary : undefined);
+        if(reused.has(index)){
+          plan.generated=reused.get(index);
+          plan.imageToVideo=Boolean(firstFrame);
+          logger.info("复用试片，跳过镜 "+(index+1)+" 的视频生成");
+          continue;
+        }
+        const originalIndex=options.trial?.index??index;
         const previous = plans[index - 1];
         const sameScene = previous && previous.segment.scene === plan.segment.scene;
-        const sameShot = previous && previous.segment.shot === plan.segment.shot;
+        const sameShot = options.trial?originalIndex>0&&options.trial.previousShot===plan.segment.shot:previous && previous.segment.shot === plan.segment.shot;
         const variation =
           plan.segment.presenter || plan.segment.motionOnly ? undefined : previous && sameScene && sameShot
-            ? SHOT_VARIATIONS[index % SHOT_VARIATIONS.length]
+            ? SHOT_VARIATIONS[originalIndex % SHOT_VARIATIONS.length]
             : sameShot
-              ? SHOT_VARIATIONS[index % SHOT_VARIATIONS.length]
+              ? SHOT_VARIATIONS[originalIndex % SHOT_VARIATIONS.length]
               : undefined;
         if (variation) {
           warnings.push(
@@ -838,8 +854,8 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         }
         const basePrompt = buildShotPrompt({
           topic: normalizedTopic,
-          index: index + 1,
-          total: plans.length,
+          index: originalIndex + 1,
+          total: options.trial?.total??plans.length,
           segment: plan.segment,
           cast: plan.cast,
           ...(variation ? { variation } : {}),
@@ -868,11 +884,12 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
             path.join(jobDir, "generated"), index+1,
             signal,
           );
+          if(options.trial)await saveTrial(jobDir,await keyFor(index),generated);
           plan.generated = generated;
           plan.imageToVideo = Boolean(firstFrame);
         } catch (error) {
           if (signal?.aborted) throw error;
-          if (plan.segment.presenter || pack || (tail&&index===0) || error instanceof ReconcileRequired || !config.videoGen.fallbackToMaterials) throw error;
+          if (options.trial || plan.segment.presenter || pack || (tail&&index===0) || error instanceof ReconcileRequired || !config.videoGen.fallbackToMaterials) throw error;
           fallbackReason = toErrorMessage(error);
           logger.warn(`分镜 ${index + 1} AI 画面生成失败，回退素材匹配：${fallbackReason}`);
         }

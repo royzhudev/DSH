@@ -478,6 +478,12 @@ export interface AppConfig {
 
 /** 单次任务可覆盖的创作参数，不影响全局设置。 */
 export interface JobOptions {
+  submission?: {id:string; digest:string};
+  soundPlan?:{music:string;bpm:number;effects:{index:number;cue:string}[]};
+  localCheck?:boolean;
+  plannedCents?:number;
+  trial?:import("./videogen/trial.js").TrialPlan;
+  reuse?:Record<string,string>;
   materialIds?:string[];
   projectId?: string;
   episode?: number;

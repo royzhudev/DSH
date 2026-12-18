@@ -125,6 +125,9 @@ test("个人 ONE 首次连接、重新登录复用、角色与密钥按成员隔
   assert.equal(save.status,200,await save.clone().text());
   assert.ok(!(await save.text()).includes("my-personal-key"));
   assert.equal((await json(a,url,{apiKey:"invalid"})).status,400);
+  const caps=await json(a,app.url+"/api/settings/capabilities",{});
+  assert.equal(caps.status,200,await caps.clone().text());
+  assert.equal((await caps.json() as any).models.视频,"可见");
   const again=await member("alpha"),saved=await settings(again);
   for(const k of ["script","videoGen","tts","imageGen"])assert.equal(saved[k].apiKeySet,true,k);
   assert.equal(saved.videoGen.model,"seedance2.0-mini");

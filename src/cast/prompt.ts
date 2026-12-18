@@ -61,7 +61,7 @@ export function buildShotPrompt(input: ShotPromptInput): string {
     nativeAudio
       ? "同期声：本镜由画面模型直接生成中文语音，角色按本镜台词自然说话，口型与语音同步，保留环境声；不要添加字幕、文字或旁白配音。"
       : "",
-    segment.motionOnly ? "保持人物全身可见，镜头稳定，完整呈现动作轨迹。" : segment.presenter
+    segment.motionOnly ? (segment.boardId?"保持参考图主体一致，按镜头描述运动。":"保持人物全身可见，镜头稳定，完整呈现动作轨迹。") : segment.presenter
       ? "单人正面口播，锁定机位、构图、服装与环境光，保持嘴部清晰无遮挡。"+(nativeAudio?"只逐字说出本镜内容，保持相同音色和语速，禁止增删台词。":"自然说话，不添加字幕。")
       : "不要重复上一镜的画面与机位；每个分镜必须呈现新的动作或信息。",
     ...cast.map(castLine),

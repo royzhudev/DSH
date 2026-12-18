@@ -590,6 +590,11 @@ test(
     assert.equal(job.segments?.[0]?.source, "material");
     assert.ok(job.segments?.[0]?.material);
 
+    const staleEdit = await jsonRequest(request, `${app.url}/api/videos/${job.id}/edit`, {
+      expectedEdit:"previous",segmentIndex:1,prompt:"夜景",
+    });
+    assert.equal(staleEdit.status,409);
+    assert.equal((await staleEdit.json() as any).error.code,"EDIT_CHANGED");
     const editNoPrompt = await jsonRequest(request, `${app.url}/api/videos/${job.id}/edit`, {
       segmentIndex: 1,
       prompt: "   ",
