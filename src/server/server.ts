@@ -1,11 +1,14 @@
+import {execFile} from "node:child_process";
+import {promisify} from "node:util";
 import {transcribe} from "./transcribe.js";
 import {commerce,translateCaptions} from "./commerce.js";
 import {advise,mixNotes} from "../creation/assistant.js";
+import {checkTrial,trialKey} from "../videogen/trial.js";
 import {produce} from "../creation/producer.js";
 import {delivery} from "./delivery.js";
 import {drafts} from "./drafts.js";
 import {AIRONGCE_SCRIPT_BASE_URL as oneBase} from "../config.js";
-import {connectOne,readModels} from "./one.js";
+import {connectOne,readModels,lookupOneCharge} from "./one.js";
 import {Operations} from "./operations.js";
 import {inspect} from "./quality.js";
 import {AirongceImageProvider} from "../imagegen/airongce.js";
@@ -496,6 +499,11 @@ function optionalCastIds(body: Record<string, unknown>): string[] | undefined {
 
 function parseJobOptions(body: Record<string, unknown>): JobOptions {
   const options: JobOptions = {};
+  if(body.sourceDraftId!==undefined){
+    if(typeof body.sourceDraftId!=="string"||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(body.sourceDraftId))
+      throw new AppError("来源草稿编号无效",{status:400});
+    options.sourceDraftId=body.sourceDraftId;
+  }
   if(body.soundPlan){
     const notes=mixNotes.safeParse(body.soundPlan);
     if(!notes.success)throw new AppError("请重新生成声音方案",{status:400});
@@ -1010,6 +1018,7 @@ function requiredPermission(method: string, pathname: string): MenuPermission | 
   if(pathname==="/api/episodes"||pathname==="/api/continuity") return "create";
   if (pathname === "/api/scripts/generate" || pathname === "/api/scripts/refine") return "create";
   if (pathname.startsWith("/api/videos/") && pathname.endsWith("/resume")) return "create";
+  if (pathname === "/api/videos/check-trials") return "create";
   if (pathname === "/api/videos") return method === "POST" ? "create" : "jobs";
   if (pathname.startsWith("/api/videos/") && pathname.endsWith("/publish")) return "publish";
   if (pathname.startsWith("/api/videos/") && pathname.endsWith("/douyin/miniapp")) return "publish";
@@ -2447,16 +2456,20 @@ async function handleRequest(
     return;
   }
 
-  if(pathname==="/api/settings/capabilities" && method==="POST"){
+  if((pathname==="/api/settings/capabilities"||pathname==="/api/settings/charge") && method==="POST"){
     assertSameOrigin(req);
     requireContext(ctx,"检查 ONE 模型");
     const {script,videoGen,imageGen,tts}=ctx.config;
     const key=script.apiKey;
     if(!key||script.baseUrl.replace(/\/+$/,"")!==oneBase||videoGen.channel!=="airongce-seedance"||videoGen.apiKey!==key)
       throw new AppError("请先连接个人统一 ONE 密钥",{status:400});
+    if(pathname==="/api/settings/charge"){
+      sendJson(res,200,await lookupOneCharge(key,(await readJsonBody(req)).id,ctx.fetchImpl));
+      return;
+    }
     const {ids}=await readModels(key,ctx.fetchImpl);
     const check=(model:string,shared=true)=>shared?(ids.has(model)?"可见":"未列出"):"未检测";
-    sendJson(res,200,{models:{
+    sendJson(res,200,{available:[...ids].filter(id=>id.length<=120),models:{
       脚本:check(script.model),视频:check(videoGen.model),识图:check("qwen3-vl-plus"),
       生图:check(imageGen.model,imageGen.apiKey===key&&imageGen.provider==="airongce"),
       配音:check(tts.model,tts.apiKey===key&&tts.provider==="airongce")
@@ -2762,6 +2775,60 @@ async function handleRequest(
       sendJson(res,202,ctx.projects.create(user.id,ctx.config,body,options,publicBaseUrlFromRequest(req)));return;
     }
   }
+  const historyRoute=/^\/api\/drafts\/([a-f0-9-]+)\/(history|\d+)$/.exec(pathname);
+  if(historyRoute&&method==="GET"){
+    requireContext(ctx,"草稿历史");
+    sendJson(res,200,await drafts(ctx.config.outputDir,method,historyRoute[1],undefined,historyRoute[2]));
+    return;
+  }
+  const footage=/^\/api\/videos\/([a-zA-Z0-9-]+)\/footage(?:\/([1-9]\d{0,2}))?$/.exec(pathname);
+  if(footage&&method==="GET"){
+    const job=requireOwnedJob(ctx,footage[1]!);
+    if(!job.userId)throw new AppError("旧任务缺少归属记录",{status:404});
+    const dir=path.join(job.config.outputDir,job.id,"generated");
+    const names=await fsp.readdir(dir).catch(()=>[] as string[]);
+    const clips=[];
+    const safeRoot=await fsp.realpath(job.config.outputDir);
+    const safeDir=await fsp.realpath(dir).catch(()=>null);
+    for(const name of names.filter(n=>/^shot-[1-9]\d{0,2}\.json$/.test(n))){
+      const index=Number(name.slice(5,-5));
+      if(footage[2]&&index!==Number(footage[2]))continue;
+      const record=await fsp.readFile(path.join(dir,name),"utf8").then(JSON.parse).catch(()=>null);
+      const file=record?.clip?.file;
+      const real=typeof file==="string"&&file.endsWith(".mp4")?await fsp.realpath(file).catch(()=>null):null;
+      const ready=!!real&&!!safeDir&&isInside(safeDir,real)&&isInside(safeRoot,real);
+      if(footage[2]&&ready){await serveFile(req,res,real!,"video/mp4");return}
+      const bill=job.config.videoGen.channel==="airongce-seedance"?record?.clip?.billingId:undefined;
+      clips.push({index,ready,...(bill?{billingId:bill}:{})});
+    }
+    if(footage[2])throw new AppError("该镜尚不可用",{status:404});
+    sendJson(res,200,{clips:clips.sort((a,b)=>a.index-b.index)});return;
+  }
+  const bundle=/^\/api\/videos\/([a-zA-Z0-9-]+)\/package$/.exec(pathname);
+  if(bundle&&method==="GET"){
+    const job=requireOwnedJob(ctx,bundle[1]!);
+    if(!job.userId)throw new AppError("旧任务缺少归属记录",{status:404});
+    const result=job.result;
+    if(!result||job.state!=="succeeded"||job.edit?.status==="running")throw new AppError("请等待制作完成",{status:409});
+    const dir=path.join(job.config.outputDir,job.id);
+    const files=[result.videoPath,result.scriptPath,result.srtPath,result.posterPath].filter((f):f is string=>!!f&&isInside(dir,f)&&fs.existsSync(f));
+    if(!files.includes(result.videoPath))throw new AppError("成片不存在",{status:404});
+    for(const size of ["portrait","landscape","square"]){
+      for(const smart of [false,true]){
+        const existing=await delivery(result.videoPath,size,false,smart).catch(()=>null);
+        if(existing&&isInside(dir,existing))files.push(existing);
+      }
+    }
+    const temp=await fsp.mkdtemp(path.join(dir,"pack-"));
+    try{
+      await fsp.writeFile(path.join(temp,"copy.txt"),[job.topic,...result.segments.map(s=>s.narration)].join("\n"));
+      const zip=path.join(temp,"delivery.zip");
+      await promisify(execFile)("zip",["-0","-q","-j",zip,...files,path.join(temp,"copy.txt")],{timeout:120000});
+      res.setHeader("Content-Disposition",'attachment; filename="delivery-'+job.id+'.zip"');
+      await serveFile(req,res,zip,"application/zip");
+    }finally{await fsp.rm(temp,{recursive:true,force:true})}
+    return;
+  }
   const draftRoute=/^\/api\/drafts(?:\/([a-f0-9-]+))?$/.exec(pathname);
   if(draftRoute){
     requireContext(ctx,"管理草稿");
@@ -2850,8 +2917,11 @@ async function handleRequest(
     return;
   }
 
-  if (pathname === "/api/videos" && method === "POST") {
+  const checkOnly=pathname==="/api/videos/check-trials";
+  if ((pathname === "/api/videos"||checkOnly) && method === "POST") {
     const body = await readJsonBody(req);
+    if(checkOnly&&(!body.reuse||!Object.keys(body.reuse).length||body.requestId!==undefined||body.trialIndex!==undefined))
+      throw new AppError("请先选择要核对的试片",{status:400});
     const topic = requireTopic(body.topic);
     const options = parseJobOptions(body);
     if(body.requestId!==undefined){
@@ -2904,6 +2974,30 @@ async function handleRequest(
         if(!mediaBase?.startsWith("https://")||!isPublicHost(new URL(mediaBase).host))throw new AppError("使用分镜首帧需配置公网 HTTPS 素材地址",{status:400});
       }
     }
+    if(options.reuse){
+      const failures:{index:number;reason:string}[]=[];
+      const shots=options.script!.segments;
+      const images=shots.some(s=>s.boardId)?await ctx.library.list():[];
+      for(const [k,id] of Object.entries(options.reuse)){
+        const index=Number(k),shot=shots[index]!;
+        let board:string|undefined;
+        if(shot.boardCastId||shot.boardId){
+          const file=shot.boardCastId?selectedCast.find(c=>c.id===shot.boardCastId)?.imageFile:
+            images.find(m=>m.id===shot.boardId&&m.type==="image")?.file;
+          if(!file){failures.push({index,reason:"首帧或角色参考图已移除"});continue}
+          board=path.join(shot.boardCastId?jobConfig.castDir:jobConfig.libraryDir,file);
+        }
+        try{
+          const key=await trialKey(jobConfig,topic.trim(),options.visualStyle,shot,index,selectedCast,board);
+          await checkTrial(jobConfig.outputDir,id,key,index);
+        }catch{
+          failures.push({index,reason:"试片文件不可用，或分镜、参考图、角色、模型及声音设置有变化"});
+        }
+      }
+      if(checkOnly){sendJson(res,200,{failures});return}
+      if(failures.length)throw new AppError("镜 "+failures.map(f=>f.index+1).join("、")+" 无法复用，请先核对试片",{status:409});
+    }
+    if(checkOnly)throw new AppError("请选择试片",{status:400});
     if(body.lookId || body.previousJobId){
       if(!isAiVideoEnabled(jobConfig.videoGen)||jobConfig.videoGen.channel!=="airongce-seedance")
         throw new AppError("连续性模式需开启 ONE AI 视频并配置密钥",{status:400});

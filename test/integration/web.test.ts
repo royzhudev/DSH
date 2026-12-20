@@ -590,6 +590,21 @@ test(
     assert.equal(job.segments?.[0]?.source, "material");
     assert.ok(job.segments?.[0]?.material);
 
+    const pack=await request(app.url+"/api/videos/"+job.id+"/package");
+    assert.equal(pack.status,200);
+    assert.equal(Buffer.from(await pack.arrayBuffer()).subarray(0,2).toString(),"PK");
+    const shots=await request(app.url+"/api/videos/"+job.id+"/footage");
+    assert.deepEqual(await shots.json(),{clips:[]});
+    const relative=(await fs.readdir(dir,{recursive:true})).find(name=>name.endsWith(path.join(job.id,"job.json")));
+    assert.ok(relative);
+    const generated=path.join(dir,path.dirname(relative),"generated");
+    await fs.mkdir(generated,{recursive:true});
+    const sampleClip=path.join(generated,"example.mp4");
+    await fs.writeFile(sampleClip,"sample");
+    await fs.writeFile(path.join(generated,"shot-1.json"),JSON.stringify({clip:{file:sampleClip}}));
+    const footage=app.url+"/api/videos/"+job.id+"/footage";
+    assert.equal(await (await request(footage+"/1")).text(),"sample");
+    assert.equal((await fetch(footage+"/1")).status,401);
     const staleEdit = await jsonRequest(request, `${app.url}/api/videos/${job.id}/edit`, {
       expectedEdit:"previous",segmentIndex:1,prompt:"夜景",
     });

@@ -478,6 +478,7 @@ export interface AppConfig {
 
 /** 单次任务可覆盖的创作参数，不影响全局设置。 */
 export interface JobOptions {
+  sourceDraftId?:string;
   submission?: {id:string; digest:string};
   soundPlan?:{music:string;bpm:number;effects:{index:number;cue:string}[]};
   localCheck?:boolean;
@@ -580,6 +581,7 @@ export interface VideoGenRequest {
 }
 
 export interface GeneratedClip {
+  billingId?:string;
   /** 生成视频的本地绝对路径。 */
   file: string;
   durationSec: number;
