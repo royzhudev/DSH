@@ -581,6 +581,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     url: string,
     init: RequestInit,
     signal?: AbortSignal,
+    onResponse?:(headers:Headers)=>void,
   ): Promise<unknown> {
     let response: Response;
     try {
@@ -592,6 +593,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
         status: 502,
       });
     }
+    if(response.ok)onResponse?.(response.headers);
     const text = await response.text();
     if (!response.ok) {
       throw new AppError(httpFailureMessage(response.status, text, url), {
@@ -911,8 +913,16 @@ export class HttpVideoGenProvider implements VideoGenProvider {
     let submitted = false;
     try {
       const body = JSON.stringify(this.submitBody(request, image, referenceImages));
+      let billingId:string|undefined;
       const submit = () =>
-        this.requestJson(submitUrl, { method: "POST", headers: this.headers(true), body }, composed);
+        this.requestJson(submitUrl, { method: "POST", headers: this.headers(true), body }, composed,headers=>{
+          const id=headers?.get?.("x-request-id");
+          if(id&&/^[A-Za-z0-9_.:-]{1,160}$/.test(id))billingId=id;
+        });
+      const collect=async(url:string)=>{
+        const clip=await this.collect(url,outputDir,composed);
+        return billingId?{...clip,billingId}:clip;
+      };
       let json: unknown;
       try {
         json = await submit();
@@ -923,7 +933,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       }
       submitted = true;
       const directUrl = this.videoUrlOf(json);
-      if (directUrl) return await this.collect(directUrl, outputDir, composed);
+      if (directUrl) return await collect(directUrl);
       taskId = pickTaskId(json);
       if (!taskId) {
         throw new AppError(`画面生成服务响应缺少任务 ID 或视频地址：${JSON.stringify(json).slice(0, 300)}`, {
@@ -933,7 +943,7 @@ export class HttpVideoGenProvider implements VideoGenProvider {
       }
       await onTask?.(taskId);
       const videoUrl = await this.waitForVideoUrl(taskId, composed);
-      return await this.collect(videoUrl, outputDir, composed);
+      return await collect(videoUrl);
     } catch (error) {
       throw this.pendingFrom(error, { taskId, submitted, callerSignal: signal });
     }

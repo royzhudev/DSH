@@ -25,7 +25,7 @@ async function startVideoMock(): Promise<MockVideoServer> {
     for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     const body = Buffer.concat(chunks).toString("utf8");
     const send = (value: unknown) => {
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(200, { "content-type": "application/json", "x-request-id":req.method==="POST"?"submit-id":"poll-id" });
       res.end(JSON.stringify(value));
     };
     if (req.method === "POST" && url.pathname === "/v1/videos/generations") {
@@ -113,6 +113,7 @@ test("HTTP 文生视频：提交、轮询、下载与 ffprobe 校验", async () 
     });
     const provider = new HttpVideoGenProvider(config.videoGen, silentLogger);
     const generated = await provider.generate({ prompt: "城市夜景", durationSec: 3 }, path.join(dir, "gen"));
+    assert.equal(generated.billingId,"submit-id");
     assert.equal(generated.provider, "http");
     assert.equal(generated.model, "video-model");
     assert.equal(generated.durationSec > 0.5, true);

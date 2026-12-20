@@ -37,3 +37,12 @@ test("同期声按总时长分摊，估价扣除选用试片并考虑模型最�
   assert.equal(pictureSeconds(rows,values,settings,false,0),6);
   assert.equal(pictureSeconds(rows,values,settings,true),12);
 });
+
+test("制作检查按优先级定位首个缺失内容和首帧，修正后恢复制作",()=>{
+  const rows=[{narration:"开场"},{narration:""},{motionOnly:true,shot:"抬手",boardId:""}];
+  const check=()=>productionChecks({script:{segments:rows}},{videoGenEnabled:false},{},{},[]);
+  assert.deepEqual(check().actions,[["edit",1,"补全内容"],["image",2,"选择首帧"]]);
+  rows[1]!.narration="转场";
+  rows[2]!.boardId="frame";
+  assert.deepEqual(check().actions,[]);
+});

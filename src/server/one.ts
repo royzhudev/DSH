@@ -39,3 +39,22 @@ export async function connectOne(value:unknown, send=fetch) {
     }
   };
 }
+
+/** 只返回账单展示所需字段，不透传密钥、上游原始响应或提示词。 */
+export async function lookupOneCharge(key:string,id:unknown,send=fetch){
+  if(typeof id!=="string"||!/^[A-Za-z0-9_.:-]{1,160}$/.test(id))
+    throw new AppError("请填写有效的 ONE 请求编号",{status:400});
+  const response=await send(AIRONGCE_SCRIPT_BASE_URL+"/generation?id="+encodeURIComponent(id),{
+    headers:{authorization:"Bearer "+key},redirect:"error",signal:AbortSignal.timeout(20000)
+  });
+  if(!response.ok)throw new AppError("账单暂不可用，请检查编号、密钥与结算状态",{status:response.status===404?404:502});
+  const payload=await response.json() as Record<string,unknown>;
+  const row=(payload?.data??payload) as Record<string,unknown>;
+  const fields=["id","request_id","model","created_at","total_cost","cost","usage","currency","status","tokens_prompt","tokens_completion"];
+  const values=Object.fromEntries(fields.flatMap(k=>{
+    const v=row?.[k];
+    return typeof v==="number"||typeof v==="string"&&v.length<=180?[[k,v]]:[];
+  }));
+  if(!Object.keys(values).length)throw new AppError("尚未取得可显示的账单，请稍后重试",{status:502});
+  return values;
+}
