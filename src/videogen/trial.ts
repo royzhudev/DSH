@@ -11,6 +11,7 @@ export async function trialKey(config:AppConfig,topic:string,style:string|undefi
   const hash=createHash("sha256").update(JSON.stringify([topic,style,index,{...segment,id:0,estimatedDurationSec:undefined},
     v.model,v.ratio,v.resolution,v.clipDurationSec,config.tts.enabled,config.tts.enabled?config.tts.voice:null,
     cast.map(c=>[c.id,c.name,c.description,c.updatedAt])]));
+  if(v.channel==="airongce-seedance" && cast.some(c=>c.kind==="character")) hash.update("actor-references-v1");
   if(board)hash.update(await fs.readFile(board));
   return hash.digest("hex");
 }

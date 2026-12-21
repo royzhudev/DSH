@@ -10,6 +10,7 @@ import fs from "node:fs/promises";
 export interface RenderSegmentOptions {
   index: number;
   segment: ScriptSegment;
+  nextSeam?: ScriptSegment["seam"];
   material: Material | null;
   /** 直接指定画面文件（AI 生成的视频），优先于 material。 */
   materialPath?: string;
@@ -111,12 +112,18 @@ export async function renderSegment(options: RenderSegmentOptions): Promise<Rend
     videoFilter += `,ass=${quoteFilterValue("sub.ass")}`;
   }
 
-  videoFilter += `,fade=t=in:st=0:d=${fade.toFixed(2)},fade=t=out:st=${Math.max(0, durationSec - fade).toFixed(2)}:d=${fade.toFixed(2)}`;
+  const continuous=(link:ScriptSegment["seam"])=>link?.mode==="action"||link?.mode==="cut";
+  const cutIn=continuous(options.segment.seam),cutOut=continuous(options.nextSeam);
+  if(!cutIn && fade>0)videoFilter += `,fade=t=in:st=0:d=${fade.toFixed(2)}`;
+  if(!cutOut && fade>0)videoFilter += `,fade=t=out:st=${Math.max(0, durationSec - fade).toFixed(2)}:d=${fade.toFixed(2)}`;
 
   const audioFilter = [
     `apad=pad_dur=${config.video.tailPaddingSec.toFixed(2)}`,
     `atrim=0:${durationSec.toFixed(3)}`,
     "asetpts=PTS-STARTPTS",
+    // Smooth waveform discontinuities without moving dialogue or changing timing.
+    ...(cutIn ? ["afade=t=in:st=0:d=0.012"] : []),
+    ...(cutOut ? [`afade=t=out:st=${Math.max(0,durationSec-0.012).toFixed(3)}:d=0.012`] : []),
   ].join(",");
 
   const keepSourceAudio = options.keepSourceAudio === true;

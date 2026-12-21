@@ -1,3 +1,5 @@
+import {checkpointDir} from "../videogen/pause.js";
+import {consistency} from "./consistency.js";
 import {postAction,postPlan,shotPath} from "./post.js";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
@@ -15,6 +17,7 @@ import {inspect,readQuality} from "./quality.js";
 import {AirongceImageProvider} from "../imagegen/airongce.js";
 import {ProjectQueue} from "./projects.js";
 import {randomUUID as continuityId} from "node:crypto";
+import {reviewSeams} from "../creation/seams.js";
 import {direct} from "../creation/director.js";
 import {referenceShots,referenceStructure} from "../reference.js";
 import {freezeCast,frozen,assetPath,sample,analyze,outline} from "../continuity.js";
@@ -510,6 +513,7 @@ function parseJobOptions(body: Record<string, unknown>): JobOptions {
     if(!notes.success)throw new AppError("请重新生成声音方案",{status:400});
     options.soundPlan=notes.data;
   }
+  if(body.reviewShots===true)options.reviewShots=true;
   if(body.localCheck===true)options.localCheck=true;
   if(typeof body.plannedCents==="number"&&Number.isSafeInteger(body.plannedCents)&&body.plannedCents>=0&&body.plannedCents<=100000000)
     options.plannedCents=body.plannedCents;
@@ -1018,7 +1022,7 @@ function requiredPermission(method: string, pathname: string): MenuPermission | 
   if(pathname==="/api/projects")return method==="GET"?"jobs":"create";
   if(pathname==="/api/episodes"||pathname==="/api/continuity") return "create";
   if (pathname === "/api/scripts/generate" || pathname === "/api/scripts/refine") return "create";
-  if (pathname.startsWith("/api/videos/") && pathname.endsWith("/resume")) return "create";
+  if (pathname.startsWith("/api/videos/") && /\/(resume|pause|continue)$/.test(pathname)) return "create";
   if (pathname === "/api/videos/check-trials") return "create";
   if (pathname === "/api/videos") return method === "POST" ? "create" : "jobs";
   if (pathname.startsWith("/api/videos/") && pathname.endsWith("/publish")) return "publish";
@@ -2763,6 +2767,14 @@ async function handleRequest(
     }
     throw new AppError("找不到分镜素材",{status:404});
   }
+  const audit=/^\/api\/videos\/([a-zA-Z0-9-]+)\/consistency$/.exec(pathname);
+  if(audit&&method==="POST"){
+    const job=requireOwnedJob(ctx,audit[1]!);
+    const body=await readJsonBody(req);
+    if(body.action==="ai"&&!hasMenuPermission(requireContext(ctx,"画面一致性").user,"create"))
+      throw new AppError("需要创作权限",{status:403});
+    sendJson(res,200,await consistency(job,ctx.config,body,ctx.fetchImpl));return;
+  }
   const qc=/^\/api\/videos\/([a-zA-Z0-9-]+)\/quality$/.exec(pathname);
   if(qc){
     const job=requireOwnedJob(ctx,qc[1]!);
@@ -2808,19 +2820,32 @@ async function handleRequest(
     sendJson(res,200,await drafts(ctx.config.outputDir,method,historyRoute[1],undefined,historyRoute[2]));
     return;
   }
+  const production=/^\/api\/videos\/([a-zA-Z0-9-]+)\/(pause|continue)$/.exec(pathname);
+  if(production&&method==="POST"){
+    const job=requireOwnedJob(ctx,production[1]!);
+    if(production[2]==="pause")ctx.jobs.pauseProduction(job);
+    else await ctx.jobs.continueProduction(job,await readJsonBody(req));
+    sendJson(res,200,ctx.jobs.serialize(job,true));return;
+  }
   const footage=/^\/api\/videos\/([a-zA-Z0-9-]+)\/footage(?:\/([1-9]\d{0,2}))?$/.exec(pathname);
   if(footage&&method==="GET"){
     const job=requireOwnedJob(ctx,footage[1]!);
     if(!job.userId)throw new AppError("旧任务缺少归属记录",{status:404});
     const dir=path.join(job.config.outputDir,job.id,"generated");
     const names=await fsp.readdir(dir).catch(()=>[] as string[]);
+    for(const n of Object.keys(job.control?.changes??{})){
+      const name="shot-"+n+".json";
+      if(!names.includes(name))names.push(name);
+    }
     const clips=[];
     const safeRoot=await fsp.realpath(job.config.outputDir);
     const safeDir=await fsp.realpath(dir).catch(()=>null);
     for(const name of names.filter(n=>/^shot-[1-9]\d{0,2}\.json$/.test(n))){
       const index=Number(name.slice(5,-5));
       if(footage[2]&&index!==Number(footage[2]))continue;
-      const record=await fsp.readFile(path.join(dir,name),"utf8").then(JSON.parse).catch(()=>null);
+      const folder=checkpointDir(dir,job.control,index);
+      const record=await fsp.readFile(path.join(folder,name),"utf8").then(JSON.parse).catch(()=>null);
+      if(!record&&folder!==dir)continue;
       const file=record?.clip?.file;
       const real=typeof file==="string"&&file.endsWith(".mp4")?await fsp.realpath(file).catch(()=>null):null;
       const ready=!!real&&!!safeDir&&isInside(safeDir,real)&&isInside(safeRoot,real);
@@ -2865,6 +2890,10 @@ async function handleRequest(
   if(pathname==="/api/continuity" && method==="POST"){
     requireContext(ctx,"剧集连续性");
     const body=await readJsonBody(req);
+    if(body.action==="seams"){
+      if(!hasMenuPermission(requireContext(ctx,"连戏分析").user,"create"))throw new AppError("需要创作权限",{status:403});
+      sendJson(res,200,{links:await reviewSeams(ctx.config,body.shots,ctx.fetchImpl)});return;
+    }
     if(body.action==="sound"||body.action==="revision"){
       sendJson(res,200,await advise(ctx.config,body,ctx.fetchImpl));return;
     }
@@ -2972,7 +3001,7 @@ async function handleRequest(
         if(typeof index!=="number"||!Number.isInteger(index)||!shots[index]||body.reuse)
           throw new AppError("请指定一个有效镜头",{status:400});
         const shot=shots[index];
-        const seconds=Math.min(10,Math.max(4,Math.ceil(shot.durationHintSec||5)));
+        const seconds=Math.min(10,Math.max(4,Math.ceil(shot.seam?.beat||shot.durationHintSec||5)));
         options.trial={index,total:shots.length,seconds,previousShot:shots[index-1]?.shot};
         options.script!.segments=[shot];
       }else{
@@ -3125,6 +3154,8 @@ async function handleRequest(
     }
     if(record.edit?.status!=="running"){
       record.config.videoGen=structuredClone(ctx.config.videoGen);
+      record.config.castDir=ctx.config.castDir;
+      record.publicBaseUrl=publicBaseUrlFromRequest(req) || record.publicBaseUrl;
       record.config.video.width=record.result?.video.width??record.config.video.width;
       record.config.video.height=record.result?.video.height??record.config.video.height;
     }

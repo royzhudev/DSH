@@ -84,11 +84,26 @@ test("剧集快照、统一配置、任务成片、裁剪和历史归档", {time
  form.append("file",new Blob([new Uint8Array(await fs.readFile(tone))]),"tone.wav");
  const bgm=await (await request(app.url+"/api/bgm",{method:"POST",body:form})).json() as any;
  const url=base+"/versions";
- const edit=await post(url,{music:0,audio:[{id:bgm.bgm.id,name:"音效",start:0.2,end:1.5,volume:.5,offset:0}],captions:[{start:0,end:1,text:"海边"}],clips:[{index:1,start:0,end:0.8,volume:0},{index:0,start:0.1,end:1,volume:1}]});
+ const edit=await post(url,{music:0,audio:[{id:bgm.bgm.id,name:"音效",start:0.2,end:1.5,volume:.5,offset:0,fadeIn:.2,fadeOut:.3}],captions:[{start:0,end:1,text:"海边"}],clips:[{index:1,start:0,end:0.8,volume:0},{index:0,start:0.1,end:1,volume:1}]});
  assert.equal(edit.status,201,await edit.text());
  const [version]=await get(url);
  assert.equal(version.edit.captions[0].text,"海边");
  assert.equal(version.edit.audio[0].start,.2);
+ assert.equal(version.edit.audio[0].fadeOut,.3);
+ const review=base+"/consistency";
+ const inspectVersion=async(target:string)=>{
+   const res=await post(review,{target,action:"local"});
+   const body=await res.json() as any;
+   assert.equal(res.status,200,JSON.stringify(body));
+   assert.ok(body.local.rows.every((r:any)=>r.frames>0));
+   return body;
+ };
+ const exported=await inspectVersion(version.name);
+ assert.deepEqual(exported.local.rows.map((r:any)=>r.source),[2,1]);
+ assert.match(exported.local.rows[1].flags.join(","),/镜序变化/);
+ const portrait=await inspectVersion("portrait-smart");
+ assert.notEqual(portrait.revision,exported.revision);
+ assert.equal((await post(review,{action:"local",target:"../movie.mp4"})).status,400);
  const video=path.join(dir,"cut.mp4");
  await fs.writeFile(video,Buffer.from(await (await request(app.url+url+"/"+version.name)).arrayBuffer()));
  const mock:typeof fetch=async(url,init)=>{
@@ -193,7 +208,7 @@ test("接续首镜只发尾帧，后续镜头使用定妆版本",async t=>{
 
 test("素材库为空也能直接使用本账号的角色图拆镜、存档与合成",async t=>{
  const dir=await makeTempDir();
- const config=makeTestConfig(dir,{tts:{provider:"silent",enabled:true}});
+ const config=makeTestConfig(dir,{tts:{provider:"silent",enabled:true},videoGen:{provider:"none",channel:"none",apiKey:""}});
  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const {CastLibrary}=await import("../../src/cast/library.js");
  const clip=path.join(dir,"test.mp4"),image=path.join(dir,"photo.jpg");

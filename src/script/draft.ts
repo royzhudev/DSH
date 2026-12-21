@@ -1,3 +1,4 @@
+import {readSeam} from "../creation/seams.js";
 import { AppError } from "../errors.js";
 import type { DialogueLine, Script, ScriptSegment } from "../types.js";
 
@@ -87,6 +88,7 @@ function normalizeSegment(raw: unknown, index: number): ScriptSegment {
   const durationHintSec = segment.durationHintSec;
   return {
     id: index + 1,
+    ...(index && segment.seam!=null ? {seam:readSeam(segment.seam)} : {}),
     ...(segment.motionOnly===true?{motionOnly:true}:{}),
     ...(segment.presenter===true?{presenter:true}:{}),
     ...(typeof segment.boardCastId==="string"&&/^[a-zA-Z0-9]{1,80}$/.test(segment.boardCastId)?{boardCastId:segment.boardCastId}:{}),
