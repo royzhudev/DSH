@@ -116,6 +116,8 @@ test("剧集快照、统一配置、任务成片、裁剪和历史归档", {time
  const report=await ai.json() as any;
  assert.equal(ai.status,200,JSON.stringify(report));
  assert.equal(report.rows[0].fix,"恢复红色外套");
+ assert.equal((await get(base+"/quality")).reports.ai.rows[0].fix,"恢复红色外套");
+ assert.equal((await get("/api/videos")).jobs.find((j:{id:string})=>j.id===job.id).quality.mode,"ai");
  const board=await post("/api/storyboards",{prompt:"日落港口"});
  const image=await board.json() as any;
  assert.equal(board.status,201,JSON.stringify(image));

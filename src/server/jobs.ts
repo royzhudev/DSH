@@ -1,4 +1,4 @@
-import {inspect} from "./quality.js";
+import {inspect,qualitySummary,checking} from "./quality.js";
 import {archiveVideo} from "./studio.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -116,6 +116,7 @@ interface PersistedJob {
 }
 
 export interface SerializedJob {
+  quality?:ReturnType<typeof qualitySummary>;
   id: string;
   topic: string;
   options: JobOptions;
@@ -433,6 +434,7 @@ export class JobManager {
     const version = stamps.length > 0 ? `?v=${encodeURIComponent(stamps.join("-"))}` : "";
     return {
       id: record.id,
+      quality: qualitySummary(record),
       topic: record.topic,
       options: record.options,
       state: record.state,
@@ -489,6 +491,7 @@ export class JobManager {
     if (record.state !== "succeeded" || !record.result) {
       throw new AppError("只有已生成完成的任务才能局部修改", { code: "JOB_NOT_EDITABLE", status: 409 });
     }
+    if(checking(record.id))throw new AppError("正在质检，请等待完成再修改成片",{status:409});
     if (record.edit?.status === "running") {
       throw new AppError("这个任务正在局部修改，请等当前修改完成", { code: "JOB_EDIT_RUNNING", status: 409 });
     }
@@ -543,6 +546,7 @@ export class JobManager {
     if (record.state !== "succeeded" || !record.result) {
       throw new AppError("只有已生成完成的任务才能添加背景音乐", { code: "JOB_NOT_EDITABLE", status: 409 });
     }
+    if(checking(record.id))throw new AppError("正在质检，请等待完成再修改成片",{status:409});
     if (record.edit?.status === "running") {
       throw new AppError("这个任务正在修改分镜，请等当前修改完成", { code: "JOB_EDIT_RUNNING", status: 409 });
     }
@@ -602,6 +606,7 @@ export class JobManager {
     if (record.state !== "succeeded" || !record.result) {
       throw new AppError("只有已生成完成的任务才能移除背景音乐", { code: "JOB_NOT_EDITABLE", status: 409 });
     }
+    if(checking(record.id))throw new AppError("正在质检，请等待完成再修改成片",{status:409});
     if (record.edit?.status === "running") {
       throw new AppError("这个任务正在修改分镜，请等当前修改完成", { code: "JOB_EDIT_RUNNING", status: 409 });
     }

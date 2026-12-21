@@ -10,7 +10,7 @@ import {drafts} from "./drafts.js";
 import {AIRONGCE_SCRIPT_BASE_URL as oneBase} from "../config.js";
 import {connectOne,readModels,lookupOneCharge} from "./one.js";
 import {Operations} from "./operations.js";
-import {inspect} from "./quality.js";
+import {inspect,readQuality} from "./quality.js";
 import {AirongceImageProvider} from "../imagegen/airongce.js";
 import {ProjectQueue} from "./projects.js";
 import {randomUUID as continuityId} from "node:crypto";
@@ -2739,8 +2739,7 @@ async function handleRequest(
   if(qc){
     const job=requireOwnedJob(ctx,qc[1]!);
     if(method==="GET"&&job.result){
-      const file=path.join(path.dirname(job.result.videoPath),"quality.json");
-      sendJson(res,200,await fsp.readFile(file,"utf8").then(JSON.parse).catch(()=>({})));return;
+      sendJson(res,200,await readQuality(job));return;
     }
     if(method==="POST"){
       const body=await readJsonBody(req);
