@@ -1,3 +1,8 @@
+import {z} from "zod";
+import {ProductionPaused,checkpointDir,type ProductionControl} from "../videogen/pause.js";
+import {direction} from "../creation/seams.js";
+import { shotActors } from "./shotActors.js";
+import { actorInput } from "../videogen/actors.js";
 import {takeOf,retain,makeTake,finishLayer,shotPath,type Action} from "./post.js";
 import {renderSrt} from "../subtitles/ass.js";
 import type {ShotTake} from "../types.js";
@@ -25,7 +30,8 @@ import type { Logger } from "../logger.js";
 import { createJobId, runPipeline } from "../pipeline.js";
 import { AUTO_SEGMENTS_MAX } from "../script/auto.js";
 import { AppError, toErrorMessage } from "../errors.js";
-import { isAiVideoEnabled, SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../config.js";
+import {relayFrame} from "../creation/relay.js";
+import { supportsLocalBoard, isAiVideoEnabled, SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../config.js";
 import { isVideoStyleId } from "../video-style.js";
 import { STORY_MAX_LENGTH } from "../preflight.js";
 import { concatSegments } from "../render/concat.js";
@@ -39,7 +45,7 @@ import { DashScopeVideoEditProvider } from "../videoedit/dashscope.js";
 import type { VideoEditRequest, VideoEditResult } from "../videoedit/dashscope.js";
 import { sha256 } from "../util/fs.js";
 
-export type JobState = "queued" | "running" | "succeeded" | "failed";
+export type JobState = "paused" | "queued" | "running" | "succeeded" | "failed";
 
 export interface JobVideoEditProvider {
   edit(request: VideoEditRequest): Promise<VideoEditResult>;
@@ -78,6 +84,7 @@ export interface VideoEditState {
 }
 
 export interface JobRecord {
+  control?:ProductionControl;
   id: string;
   /** 任务所属用户；列表、成片与素材访问都按它隔离。 */
   userId: string;
@@ -102,6 +109,7 @@ export interface JobRecord {
 
 /** 写入任务目录的索引文件；成片和脚本等大字段仍以 result.json 为准。 */
 interface PersistedJob {
+  control?:ProductionControl;
   fingerprint?:string;
   version: 1;
   id: string;
@@ -120,6 +128,7 @@ interface PersistedJob {
 }
 
 export interface SerializedJob {
+  control?:ProductionControl;
   portraits?:string[];
   takes?:Array<{id:string;label:string;at:string;index:number;current:boolean;note:string}>;
   quality?:ReturnType<typeof qualitySummary>;
@@ -307,6 +316,7 @@ export class JobManager {
         const restored=buildJobConfig(config,job.options);
         const meta=JSON.parse(fs.readFileSync(path.join(this.jobDir(job),"job.json"),"utf8"));
         if(interrupted){
+          if(meta.control?.requested||meta.control?.step)continue;
           // Only replay a saved script with no billable narration or lip-sync.
           // generateOnce reconciles existing video IDs and refuses unknown submissions.
           if(meta.state!=="running"||!meta.fingerprint||meta.fingerprint!==jobFingerprint(restored)||
@@ -383,6 +393,7 @@ export class JobManager {
       progress: { stage: "queued", percent: 0, message: "等待执行" },
       createdAt: new Date().toISOString(),
       config: jobConfig,
+      ...(isAiVideoEnabled(jobConfig.videoGen)&&!jobOptions.trial?{control:{revision:0,ready:[],changes:{},step:jobOptions.reviewShots===true}}:{}),
       ...(publicBaseUrl ? { publicBaseUrl } : {}),
     };
     this.durable(record);
@@ -393,6 +404,58 @@ export class JobManager {
       void this.drain();
     });
     return record;
+  }
+
+  pauseProduction(record:JobRecord){
+    const c=record.control;
+    if(!c||c.closed||record.state!=="running")throw new AppError("当前任务已进入合成或不在生成中，请刷新查看",{status:409});
+    if(!c.requested){
+      c.requested=true;
+      try{this.durable(record)}catch(err){c.requested=false;throw err}
+    }
+  }
+
+  async continueProduction(record:JobRecord,body:unknown){
+    const input=z.object({
+      revision:z.number().int().nonnegative(),step:z.boolean(),
+      changes:z.array(z.object({index:z.number().int().min(1).max(120),note:z.string().trim().max(600),redo:z.boolean()})).max(120)
+    }).safeParse(body);
+    if(!input.success)throw new AppError("请核对镜号和调整内容，每镜最多 600 字",{status:400});
+    const c=record.control,script=record.options.script;
+    if(!c||!script||record.state!=="paused"||input.data.revision!==c.revision)
+      throw new AppError("任务已变化，请刷新后核对",{status:409});
+    const dir=this.jobDir(record);
+    const restored=this.options.resolveConfig?await this.options.resolveConfig(record.userId):record.config;
+    const config=buildJobConfig(restored,record.options);
+    const meta=JSON.parse(await fsp.readFile(path.join(dir,"job.json"),"utf8"));
+    if(meta.fingerprint!==jobFingerprint(config))throw new AppError("请恢复原模型及密钥配置后再继续",{status:409});
+    const next=structuredClone(c);
+    next.revision++;next.step=input.data.step;next.requested=false;next.closed=false;
+    const changed=new Set<number>();
+    for(const {index,note,redo} of input.data.changes){
+      if(!script.segments[index-1]||changed.has(index)||record.options.reuse?.[index-1]||
+        redo!==c.ready.includes(index)||(!redo&&!note&& !c.changes[index]))
+        throw new AppError("镜头状态已变化或复用试片不可修改，请重新核对",{status:409});
+      changed.add(index);
+      next.changes[index]={note,version:next.revision};
+      next.ready=next.ready.filter(n=>n!==index);
+    }
+    // A missing record must never become an implicit new paid submission.
+    for(let i=1;i<=script.segments.length;i++){
+      const folder=checkpointDir(path.join(dir,"generated"),c,i);
+      const file=path.join(folder,"shot-"+i+".json");
+      if(!c.ready.includes(i)&&!fs.existsSync(file))continue;
+      const saved=await fsp.readFile(file,"utf8").then(JSON.parse).catch(()=>null);
+      if(!saved?.clip?.file||!fs.statSync(saved.clip.file,{throwIfNoEntry:false})?.size||!c.ready.includes(i))
+        throw new AppError("镜 "+i+" 的提交或文件状态不明，未继续扣费，请先核对原任务",{status:409});
+    }
+    if(record.state!=="paused"||record.control!==c)throw new AppError("该任务已经继续，请勿重复提交",{status:409});
+    this.options.checkQuota?.(record.userId,this.list(record.userId).filter(j=>j.id!==record.id));
+    const updated:JobRecord={...record,config,state:"queued",control:next,progress:{...record.progress,message:"核对已完成镜头"}};
+    this.durable(updated);
+    Object.assign(record,updated);
+    this.queue.push(record.id);
+    setImmediate(()=>this.drain());
   }
 
   async resumeJob(id:string): Promise<JobRecord> {
@@ -410,6 +473,10 @@ export class JobManager {
       throw new AppError("请恢复原模型及密钥配置后再续作",{status:409});
     if(record.state!=="failed")throw new AppError("该任务正在恢复",{status:409});
     record.options.script=JSON.parse(raw);
+    if(record.control){
+      record.control.closed=false;
+      if(record.control.requested){record.control.step=true;record.control.requested=false}
+    }
     record.config=buildJobConfig(restored,record.options);
     record.state="queued";
     delete record.error;
@@ -441,6 +508,7 @@ export class JobManager {
     return {
       id: record.id,
       quality: qualitySummary(record),
+      ...(detail&&record.control?{control:record.control}:{}),
       topic: record.topic,
       options: record.options,
       state: record.state,
@@ -818,11 +886,43 @@ export class JobManager {
           .filter(Boolean)
           .join("\n");
       }
-      const generated = await provider.generate({ prompt: generationPrompt, durationSec: clipSec }, editDir);
       const scriptSegment = result.script.segments[segmentIndex - 1];
       if (!scriptSegment) throw new AppError("找不到分镜脚本", { code: "JOB_SEGMENT_NOT_FOUND" });
+      const v=record.config.videoGen;
+      const base=v.publicBaseUrl?.trim()||record.publicBaseUrl;
+      const {refs,descriptions,board}=await shotActors(result,segmentIndex,record.config.castDir,
+        file=>base?.startsWith("https://") ? this.publicMedia?.url(base,file) : undefined);
+      const prior=result.segments[segmentIndex-2];
+      const action=scriptSegment.seam?.mode==="action";
+      const scene=scriptSegment.seam?.mode==="cut" && scriptSegment.seam.space && scriptSegment.scene
+        && scriptSegment.scene===result.script.segments[segmentIndex-2]?.scene;
+      let localRelay:string|undefined;
+      let referenceNote="";
+      if(prior && !board && !scriptSegment.boardCastId && v.channel==="airongce-seedance" && (action||scene)){
+        const multi=refs.length>0 && refs.length<(/h3/i.test(v.model)?9:4) && refs.every(r=>r.url);
+        const file=path.join(record.config.castDir,"storyboards",record.id,"relay-"+path.basename(editDir)+".jpg");
+        const url=base?.startsWith("https://")?this.publicMedia?.url(base,file):undefined;
+        if((multi&&url)||(!refs.length&&action&&(url||supportsLocalBoard(v)))){
+          const source=await shotPath(result,prior.cleanFile||prior.renderedFile);
+          if(await relayFrame(source,file,prior.durationSec)){
+            if(multi)refs.push({role:"prop",name:"上镜参考",file,url});
+            else localRelay=url||file;
+            referenceNote=action?"承接上镜末帧动作，勿重复。":"最后一张只参考场景布局，按本镜切换机位。";
+          }
+        }
+      }
+      const {input,instruction}=await actorInput(v,refs,editDir);
+      if(localRelay)input.image=localRelay;
+      generationPrompt=generationPrompt.replace(/最后一张参考为上一镜结束画面，延续其动作。|从上镜末帧继续动作，避免停顿。|最后一张仅用于延续场景陈设、光线及轴线，按本镜要求改变机位。/g,"");
+      // Replace the previous reference numbering when recreating an older shot.
+      generationPrompt=generationPrompt.split("\n").filter(line=>!line.match(/^(按参考图顺序|定妆图从左到右).*号为/)).join("\n");
+      const neighbors=[result.script.segments[segmentIndex-2],result.script.segments[segmentIndex]]
+        .map((s,i)=>s?(i?"下一镜":"上一镜")+"（只作连续性参照，不重演）："+[s.scene,s.shot,s.seam?.actors,s.seam?.space].filter(Boolean).join("，").slice(0,320):"");
+      generationPrompt=[generationPrompt,...neighbors,generationPrompt.includes("连戏要求：")?"":direction(scriptSegment),referenceNote,instruction,...descriptions].filter(Boolean).join("\n");
+      const generated=await provider.generate({prompt:generationPrompt,durationSec:clipSec,...input,...board},editDir);
       const rendered = await renderSegment({
         index: segmentIndex,
+        nextSeam:result.script.segments[segmentIndex]?.seam,
         segment: {
           ...scriptSegment,
           ...(shot ? { shot } : {}),
@@ -849,7 +949,7 @@ export class JobManager {
       const take=takeOf(result,segmentIndex,"画面重绘");
       const next=take.segment;
       next.editPrompt=prompt;next.source="generated";next.generated={provider:generated.provider,model:generated.model};
-      delete next.imageToVideo;
+      next.imageToVideo=refs.length>0 || !!board || !!localRelay;
       next.voiceFile=path.relative(jobDir,audioPath).split(path.sep).join("/");
       if(shotPrompt)next.shotPrompt=shotPrompt;
       if(shot)next.shot=take.script.shot=shot;
@@ -867,7 +967,7 @@ export class JobManager {
       segment.editPrompt = prompt;
       segment.source = "generated";
       segment.generated = { provider: generated.provider, model: generated.model };
-      delete segment.imageToVideo;
+
       if (shotPrompt) segment.shotPrompt = shotPrompt;
       if (shot) {
         segment.shot = shot;
@@ -974,6 +1074,7 @@ export class JobManager {
     return {
       version: 1,
       fingerprint:jobFingerprint(record.config),
+      control:record.control,
       id: record.id,
       userId: record.userId,
       topic: record.topic,
@@ -1122,7 +1223,7 @@ export class JobManager {
     const createdAt = meta?.createdAt ?? result?.createdAt ?? stat?.birthtime.toISOString() ?? new Date().toISOString();
     const finishedAt = meta?.finishedAt ?? result?.finishedAt;
     let state: JobState =
-      meta?.state === "failed" || meta?.state === "running" || meta?.state === "queued" || meta?.state === "succeeded"
+      meta?.state === "paused" || meta?.state === "failed" || meta?.state === "running" || meta?.state === "queued" || meta?.state === "succeeded"
         ? meta.state
         : result
           ? "succeeded"
@@ -1164,6 +1265,7 @@ export class JobManager {
     return {
       id,
       userId: meta?.userId ?? userId,
+      control:meta?.control,
       topic: meta?.topic ?? result?.topic ?? id,
       options: (meta?.options && typeof meta.options === "object" ? meta.options : {}) as JobOptions,
       state,
@@ -1215,6 +1317,8 @@ export class JobManager {
           const result = await runPipeline({
             topic: record.topic,
             config: record.config,
+            control:record.control,
+            ...(record.control&&this.options.videoGenFactory?{videoGenProvider:this.options.videoGenFactory(record.config,this.logger)}:{}),
             logger: this.logger,
             jobId: id,
             story: record.options.story,
@@ -1250,6 +1354,15 @@ export class JobManager {
           await this.persistSafely(record);
           this.logger.info(`任务完成：${id}（${result.durationSec.toFixed(1)}s）`);
         } catch (error) {
+          if(error instanceof ProductionPaused && record.control){
+            record.options.script=error.script;
+            record.control.requested=false;
+            record.control.step=false;
+            record.state="paused";
+            record.progress={...record.progress,message:"已暂停，等待确认分镜"};
+            try{this.durable(record)}catch{await this.persistSafely(record)}
+            return;
+          }
           record.state = "failed";
           record.error = toErrorMessage(error);
           record.errorStage = record.progress.stage;

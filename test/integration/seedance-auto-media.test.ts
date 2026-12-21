@@ -56,6 +56,8 @@ test(
     const dir = await makeTempDir();
     const clip = path.join(dir, "nexus-clip.mp4");
     await generateTestClip(clip, { durationSec: 1.5, size: "160x160" });
+    let paused=false;
+    let submissions=0;
     let submitBody: Record<string, unknown> | undefined;
 
     const nexus = http.createServer(async (req, res) => {
@@ -67,6 +69,7 @@ test(
         res.end(JSON.stringify(value));
       };
       if (req.method === "POST" && url.pathname === "/api/v3/contents/generations/tasks") {
+        submissions++;
         submitBody = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
         send({ id: "task-auto" });
         return;
@@ -148,6 +151,7 @@ test(
         targetDurationSec: 5,
         maxSegments: 1,
         videoGenEnabled: true,
+        reviewShots:true,
         subtitlesEnabled: false,
         script: {
           title: "猪猪侠手冲咖啡",
@@ -177,10 +181,21 @@ test(
         error?: string;
         warnings?: string[];
       };
+      if(job.state==="paused"){
+        paused=true;
+        const endpoint="/api/videos/"+created.id;
+        const preview=await request(app.url+endpoint+"/footage/1");
+        assert.equal(preview.status,200);
+        await preview.arrayBuffer();
+        const resume=await postJsonWithHost(new URL(app.url),publicHost,endpoint+"/continue",session.cookie,{revision:0,changes:[],step:false});
+        assert.equal(resume.status,200,resume.text);
+      }
       if (job.state === "succeeded" || job.state === "failed") break;
       await sleep(100);
     }
     assert.equal(job?.state, "succeeded", job?.error);
+    assert.ok(paused);
+    assert.equal(submissions,1);
     assert.ok(submitBody, "应把任务提交给 Seedance 平台");
     const content = submitBody!.content as Array<{
       type: string;

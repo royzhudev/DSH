@@ -6,7 +6,7 @@ import type { VideoGenProvider, VideoGenRequest, GeneratedClip } from "../types.
 interface ShotRecord { fingerprint: string; taskId?: string; clip?: GeneratedClip }
 export class ReconcileRequired extends Error {}
 export async function generateOnce(provider: VideoGenProvider, request: VideoGenRequest,
-  dir: string, index: number, signal?: AbortSignal): Promise<GeneratedClip> {
+  dir: string, index: number, signal?: AbortSignal,beforeSubmit?:()=>void): Promise<GeneratedClip> {
   await fs.mkdir(dir, {recursive:true});
   const file=path.join(dir,`shot-${index}.json`);
   const fingerprint=createHash("sha256").update(JSON.stringify([
@@ -27,7 +27,12 @@ export async function generateOnce(provider: VideoGenProvider, request: VideoGen
   }
   let taskId=old?.taskId;
   if(old && (!taskId||!provider.resume)) throw new ReconcileRequired(`镜头 ${index} 提交结果未知，请核对服务商账单，未重复提交`);
-  if(!old) await fs.writeFile(file,JSON.stringify({fingerprint}),{flag:"wx",mode:0o600});
+  beforeSubmit?.();
+  if(!old){
+    await fs.writeFile(file,JSON.stringify({fingerprint}),{flag:"wx",mode:0o600});
+    // A pause may arrive while the marker is being written. No submission has begun yet.
+    try{beforeSubmit?.()}catch(err){await fs.unlink(file);throw err}
+  }
   try {
     const clip=taskId ? await provider.resume!(taskId,dir,signal) :
       await provider.generate(request,dir,signal,async id=>{taskId=id;await save({fingerprint,taskId:id})});

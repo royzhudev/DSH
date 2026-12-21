@@ -1,7 +1,11 @@
+import {ProductionPaused,checkpointDir,type ProductionControl} from "./videogen/pause.js";
+import {direction} from "./creation/seams.js";
+import { actorInput } from "./videogen/actors.js";
 import {runFfmpeg} from "./media/ffmpeg.js";
 import {reuseTrial,saveTrial,trialKey,type TrialPlan} from "./videogen/trial.js";
 import {generateOnce, ReconcileRequired} from "./videogen/checkpoint.js";
 import path from "node:path";
+import {relayFrame} from "./creation/relay.js";
 import {assetPath,frozen} from "./continuity.js";
 import fs from "node:fs/promises";
 import type {
@@ -102,6 +106,7 @@ function nativeAudioCues(segment: ScriptSegment, durationSec: number, config: Ap
 }
 
 export interface RunPipelineOptions {
+  control?:ProductionControl;
   trial?:TrialPlan;
   reuse?:Record<string,string>;
   materialIds?:string[];
@@ -457,6 +462,11 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     const pack=options.lookId?await frozen(config.castDir,options.lookId):undefined;
     const selected=selectCastAssets(allCast,options.castIds);
     const cast=pack?[...pack.assets,...selected.filter(a=>a.kind==="prop")]:selected;
+    const castCheckpoint=path.join(jobDir,"production-cast.json");
+    const castStamp=()=>JSON.stringify(cast.map(a=>[a.id,a.updatedAt,a.name,a.imageFile,a.description]));
+    if(options.control?.revision&&await fs.readFile(castCheckpoint,"utf8")!==castStamp())
+      throw new Error("角色或定妆设定已改变，已停止提交，请核对原任务");
+    if(options.control&&!options.control.revision)await fs.writeFile(castCheckpoint,castStamp());
     const portraits:Record<string,string>={};
     const sources=path.join(jobDir,"sources");
     await fs.mkdir(sources,{recursive:true});
@@ -465,6 +475,11 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       const src=path.resolve(config.castDir,actor.imageFile),ext=path.extname(src).toLowerCase();
       if(!src.startsWith(path.resolve(config.castDir)+path.sep)||![".png",".jpg",".jpeg",".webp"].includes(ext))continue;
       const rel="sources/look-"+i+ext;
+      if(options.control?.revision){
+        if(!(await fs.readFile(src)).equals(await fs.readFile(path.join(jobDir,rel))))
+          throw new Error(actor.name+" 的参考图已改变，未提交新镜头");
+        portraits[actor.id]=rel;continue;
+      }
       try{await fs.copyFile(src,path.join(jobDir,rel));portraits[actor.id]=rel}
       catch{warnings.push(actor.name+" 的定妆图未保存，后期请核对角色库")}
     }
@@ -532,7 +547,9 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       ...(cast.length > 0 ? { cast: castPromptInput(cast) } : {}),
     };
     let script;
-    if (options.script) {
+    if(options.control?.revision&&options.script){
+      script=structuredClone(options.script);
+    }else if (options.script) {
       // 预览页允许直接改标题、台词和画面描述；用户点生成后按改过的版本成片，不再二次创作。
       script = normalizeDraftScript(options.script);
       logger.info(`使用用户在预览中修改的脚本：${script.title}（${script.segments.length} 段）`);
@@ -591,6 +608,10 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       : [];
     const dialogueVoices = useTts ? assignVoicesForConfig(allSpeakers, cast, config) : new Map<string, string>();
     const plans: SegmentPlan[] = [];
+    const control=options.control;
+    const audioCheckpoint=path.join(jobDir,"production-audio.json");
+    const savedAudio:SegmentPlan[]|undefined=control?.revision && useTts
+      ? JSON.parse(await fs.readFile(audioCheckpoint,"utf8")) : undefined;
     let cursor = 0;
     const totalSegments = script.segments.length;
     // 自动时长没有固定目标：用脚本台词估算出的总时长作为无 TTS 时的分镜时长兜底。
@@ -602,6 +623,14 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       throwIfAborted(signal);
       const segment = script.segments[index]!;
 
+      if(savedAudio){
+        const prior=savedAudio[index];
+        if(!prior?.tts.audioPath||prior.segment.narration!==segment.narration)throw new Error("原配音记录不匹配，未重新调用模型");
+        await fs.access(prior.tts.audioPath);
+        plans.push({...prior,segment});
+        cursor=round3(cursor+prior.durationSec);
+        continue;
+      }
       if (!useTts) {
         // 不配音：分镜时长先按脚本提示/总时长均分，画面生成后再以模型返回的真实时长为准。
         const explicitCast = resolveCastNames(segment.cast, cast);
@@ -612,7 +641,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           );
         }
         const hint =
-          options.trial?.seconds ?? segment.durationHintSec ??
+          options.trial?.seconds ?? segment.seam?.beat ?? segment.durationHintSec ??
           Math.ceil(targetDurationSec / Math.max(1, totalSegments));
         const durationSec = round3(Math.max(config.video.minSegmentSec, Math.min(10, hint)));
         const nativeTts: TtsResult = {
@@ -740,7 +769,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         warnings.push(`分镜 ${index + 1} 配音失败，已回退为静音占位（详见服务日志）。`);
       }
       const durationSec = round3(
-        Math.max(tts.durationSec + config.video.tailPaddingSec, config.video.minSegmentSec),
+        Math.max(tts.durationSec + config.video.tailPaddingSec, config.video.minSegmentSec,segment.seam?.beat??0),
       );
       const explicitCast = resolveCastNames(segment.cast, cast);
       const inferredCast = explicitCast.length > 0 ? [] : inferSegmentCast(segment, cast);
@@ -772,6 +801,18 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     }
 
     throwIfAborted(signal);
+    if(control&&useTts&&!savedAudio){
+      const snapshot=structuredClone(plans);
+      for(const plan of snapshot){
+        const file=path.join(sources,"voice-"+plan.index+path.extname(plan.tts.audioPath));
+        await fs.copyFile(plan.tts.audioPath,file);
+        plan.tts.audioPath=file;
+      }
+      await writeJsonFile(audioCheckpoint,snapshot);
+    }
+    const boundary=()=>{
+      if(control?.requested)throw new ProductionPaused(script);
+    };
     const videoGen =
       options.videoGenProvider === undefined
         ? createVideoGenProvider(config, logger)
@@ -792,11 +833,6 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     const referenceImagesSupported = !needsPublicImages || publicImagesReady;
     const castCharacters = cast.filter((asset) => asset.kind === "character");
     const plansWithCast = plans.filter((plan) => plan.cast.some((asset) => asset.kind === "character"));
-    if (videoGen && needsPublicImages && !publicImagesReady && !boards.size && cast.some((asset) => asset.imageFile)) {
-      warnings.push(
-        "当前 AI 画面渠道只接受公网参考图，本地角色/道具图不会上传；本次按纯文字生成画面，角色一致性可能下降。需要图生视频，请通过公网域名或公网 IP 访问本控制台，或在设置页填写本服务的「公网素材地址」，程序会把本地角色图以带令牌的只读链接提供给平台。",
-      );
-    }
     if (!videoGen && castCharacters.length > 0) {
       warnings.push(
         `角色库里已有 ${castCharacters.length} 个角色，但没有启用 AI 画面生成，成片只会用素材/背景，不会出现角色形象；在设置里配置 AI 画面模型后才会用角色参考图。`,
@@ -809,6 +845,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     const usedIds = new Set<string>();
     for (let index = 0; index < plans.length; index += 1) {
       throwIfAborted(signal);
+      boundary();
       const plan = plans[index]!;
       let fallbackReason: string | undefined;
       if (videoGen) {
@@ -821,7 +858,14 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           const actors=plan.cast.filter(a=>a.kind==="character");
           plan.cast=[...(actors.length?actors:pack.assets),...plan.cast.filter(a=>a.kind==="prop")];
         }
-        const references = boards.has(index)||tail && index===0 ? [] : referenceImagesSupported
+        const boardActor=characterFrames.get(index)?.asset;
+        if(boardActor && !plan.cast.some(c=>c.id===boardActor.id)) plan.cast.unshift(boardActor);
+        const lock=config.videoGen.channel==="airongce-seedance" && !(tail && index===0) && plan.cast.some(c=>c.kind==="character");
+        const missing=plan.cast.find(c=>c.kind==="character"&&!c.imageFile);
+        if(lock && missing) throw new Error(missing.name+" 缺少定妆图，请补图后再生成");
+        // Keep reference slots stable across dialogue order and later regeneration.
+        if(lock)plan.cast=[...plan.cast].sort((a,b)=>cast.findIndex(c=>c.id===a.id)-cast.findIndex(c=>c.id===b.id));
+        const references = !lock && (boards.has(index)||tail && index===0) ? [] : lock || referenceImagesSupported
           ? plan.cast
               .filter((asset) => asset.imageFile)
               .map((asset) => {
@@ -840,21 +884,47 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
               })
           : [];
         const primary = references.find((reference) => reference.role === "character") ?? references[0];
-        // 角色参考图是“人设定妆照”，不是每个分镜的首帧。所有镜头都拿同一张图做首帧，
-        // 生成结果会像同一个镜头重复播放。只让第 1 镜定调，其余镜头按剧本文字生成不同画面。
-        const firstFrame = boards.get(index)??(tail && index===0 ? {file:tail,url:options.publicMediaUrl?.(tail)} : referenceImagesSupported && index === 0 ? primary : undefined);
+        // Use the last visible frame, not the end of a longer model clip.
+        const prior=plans[index-1];
+        let relay: {file:string;url?:string}|undefined;
+        const matchAction=plan.segment.seam?.mode==="action";
+        const matchSpace=plan.segment.seam?.mode==="cut" && !!plan.segment.seam.space && !!plan.segment.scene
+          && prior?.segment.scene===plan.segment.scene;
+        if((matchAction || (matchSpace && lock)) && prior?.generated && !boards.has(index)
+          && !reused.has(index) && !options.trial && config.videoGen.channel==="airongce-seedance"
+          && (lock || !references.length)
+          && (!lock || (references.every(r=>r.url?.startsWith("https://")) && references.length<(/h3/i.test(config.videoGen.model)?9:4)))) {
+          const file=path.join(config.castDir,"storyboards",jobId,"relay-"+index+".jpg");
+          const url=options.publicMediaUrl?.(file);
+          if(url?.startsWith("https://") || (!lock && supportsLocalBoard(config.videoGen))){
+            const measured=(await probeMedia(prior.generated.file)).durationSec||prior.generated.durationSec;
+            const visible=useTts?Math.min(prior.durationSec,measured):measured;
+            if(await relayFrame(prior.generated.file,file,visible)){
+              relay={file,url:url?.startsWith("https://")?url:undefined};
+              if(lock)references.push({...relay,role:"prop",name:matchAction?"上一镜结束画面":"场景布局参考"});
+            }else warnings.push("镜 "+(index+1)+" 未找到明亮可用的接续帧");
+          }
+        }
+        if(plan.segment.seam?.mode==="action" && !relay)warnings.push("镜 "+(index+1)+" 保留角色或指定首帧，按文字接续动作，未使用上镜尾帧");
+        const firstFrame = relay??boards.get(index)??(tail && index===0 ? {file:tail,url:options.publicMediaUrl?.(tail)} : referenceImagesSupported && index === 0 ? primary : undefined);
         if(reused.has(index)){
+          if(plan.segment.seam?.mode==="action")warnings.push("镜 "+(index+1)+" 复用试片，未重新接续前镜尾帧");
           plan.generated=reused.get(index);
-          plan.imageToVideo=Boolean(firstFrame);
+          plan.imageToVideo=Boolean(lock || firstFrame);
           logger.info("复用试片，跳过镜 "+(index+1)+" 的视频生成");
           continue;
         }
+        const sceneBoard=boards.get(index);
+        if(lock && sceneBoard && !boardActor && sceneBoard.url) {
+          references.push({...sceneBoard,name:"分镜构图",role:"prop"});
+        }
+        const binding=lock ? await actorInput(config.videoGen,references,path.join(jobDir,"generated","refs-"+index)) : undefined;
         const originalIndex=options.trial?.index??index;
         const previous = plans[index - 1];
         const sameScene = previous && previous.segment.scene === plan.segment.scene;
         const sameShot = options.trial?originalIndex>0&&options.trial.previousShot===plan.segment.shot:previous && previous.segment.shot === plan.segment.shot;
         const variation =
-          plan.segment.presenter || plan.segment.motionOnly ? undefined : previous && sameScene && sameShot
+          plan.segment.seam || plan.segment.presenter || plan.segment.motionOnly ? undefined : previous && sameScene && sameShot
             ? SHOT_VARIATIONS[originalIndex % SHOT_VARIATIONS.length]
             : sameShot
               ? SHOT_VARIATIONS[originalIndex % SHOT_VARIATIONS.length]
@@ -874,34 +944,43 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           ...(useTts || plan.segment.motionOnly ? {} : { nativeAudio: true }),
           styleSuffix,
         });
-        const shotPrompt=[basePrompt,pack?"保持角色脸型、五官、发型和服装颜色款式一致，未出场角色不要入画。"+pack.notes:"",
+        const correction=control?.changes[index+1]?.note;
+        const shotPrompt=[basePrompt,correction?"本镜画面调整（优先执行，不朗读）："+correction:"",direction(plan.segment),relay&&matchSpace?"最后一张仅用于延续场景陈设、光线及轴线，按本镜要求改变机位。":relay?(lock?"最后一张参考为上一镜结束画面，延续其动作。":"从上镜末帧继续动作，避免停顿。"):"",binding?.instruction,pack?"保持角色脸型、五官、发型和服装颜色款式一致，未出场角色不要入画。"+pack.notes:"",
           tail&&index===0?"从上一集最后一帧自然延续人物位置、动作和光线，不复制字幕。":""].filter(Boolean).join("\n");
         plan.shotPrompt = shotPrompt;
         logger.info(
           `分镜 ${index + 1}/${plans.length} 画面提示词：${shotPrompt.split("\n")[1] ?? shotPrompt.slice(0, 40)}`,
         );
         try {
+          boundary();
           const generated: GeneratedClip = await generateOnce(videoGen,
             {
               prompt: shotPrompt,
               // 生成片段要覆盖整个分镜：按分镜时长申请，最多 10 秒（平台单段上限），
               // 不足时渲染阶段定格补帧，避免循环同一段画面。
               durationSec: Math.min(10, Math.max(config.videoGen.clipDurationSec, Math.ceil(plan.durationSec))),
+              ...(binding?.input ?? {
               ...(firstFrame ? { image: firstFrame.file } : {}),
               ...(firstFrame?.url ? { imageUrl: firstFrame.url } : {}),
               ...(references.length > 0 ? { references } : {}),
+              }),
               // 配音关闭时要求 Seedance 直接产出同期声；开启时由 TTS 提供音轨。
               generateAudio: !useTts && !plan.segment.motionOnly,
             },
-            path.join(jobDir, "generated"), index+1,
-            signal,
+            checkpointDir(path.join(jobDir,"generated"),control,index+1), index+1,
+            signal,boundary,
           );
           if(options.trial)await saveTrial(jobDir,await keyFor(index),generated);
           plan.generated = generated;
-          plan.imageToVideo = Boolean(firstFrame);
+          plan.imageToVideo = Boolean(binding || firstFrame);
+          if(control&&!control.ready.includes(index+1)){
+            control.ready.push(index+1);
+            if(control.step)control.requested=true;
+          }
+          boundary();
         } catch (error) {
-          if (signal?.aborted) throw error;
-          if (options.trial || plan.segment.presenter || pack || (tail&&index===0) || error instanceof ReconcileRequired || !config.videoGen.fallbackToMaterials) throw error;
+          if (signal?.aborted || error instanceof ProductionPaused) throw error;
+          if (config.videoGen.channel==="airongce-seedance" || relay || lock || options.trial || plan.segment.presenter || pack || (tail&&index===0) || error instanceof ReconcileRequired || !config.videoGen.fallbackToMaterials) throw error;
           fallbackReason = toErrorMessage(error);
           logger.warn(`分镜 ${index + 1} AI 画面生成失败，回退素材匹配：${fallbackReason}`);
         }
@@ -921,6 +1000,8 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         }
       }
     }
+    boundary();
+    if(control)control.closed=true;
     // 平台偶尔对不同分镜返回同一条视频；这里按文件内容对比，发现重复就明确告警，
     // 免得成片里"同一个分镜出现了两次"却查不出原因。
     const clipOwners = new Map<string, number>();
@@ -1027,6 +1108,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       const result = await renderSegment({
         index: plan.index + 1,
         segment: plan.segment,
+        nextSeam:plans[plan.index+1]?.segment.seam,
         material: plan.material,
         materialPath: plan.generated?.file??characterFrames.get(index)?.path,
         tts: plan.tts,
@@ -1236,6 +1318,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     logger.info(`成片完成：${outputFile}（${result.durationSec.toFixed(1)}s）`);
     return result;
   } catch (error) {
+    if(error instanceof ProductionPaused)throw error;
     const failure = withStageLabel(currentStage, error);
     await writeJsonFile(path.join(jobDir, "error.json"), {
       message: toErrorMessage(failure),

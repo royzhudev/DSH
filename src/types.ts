@@ -35,6 +35,7 @@ export interface DialogueLine {
 }
 
 export interface ScriptSegment {
+  seam?: {mode:"action"|"cut"|"transition";out:string;into:string;actors?:string;space?:string;axis?:"left"|"right"|"free";camera?:string;beat?:number};
   boardId?:string;
   boardCastId?:string;
   presenter?:boolean;
@@ -490,6 +491,7 @@ export interface AppConfig {
 
 /** 单次任务可覆盖的创作参数，不影响全局设置。 */
 export interface JobOptions {
+  reviewShots?:boolean;
   sourceDraftId?:string;
   submission?: {id:string; digest:string};
   soundPlan?:{music:string;bpm:number;effects:{index:number;cue:string}[]};
