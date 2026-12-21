@@ -16,12 +16,12 @@ type Row={index:number;flags:string[];issue:string;fix:string;at?:string;model?:
 type Report={rows:Row[];ai:boolean;seams:boolean;model:string;video:boolean;audio:boolean;at:string};
 type Reports=Partial<Record<Mode,Report>>;
 type Run={mode:Mode;start:number;total:number;done:number;stage:"scanning"|"model"|"failed";error?:string};
-type Saved=Partial<Report>&{reports?:Reports;run?:Run};
+type Saved=Partial<Report>&{before?:Reports;reports?:Reports;run?:Run};
 const active=new Map<string,Run>();
 const summaries=new Map<string,ReturnType<typeof summarize>>();
 const modeOf=(r:Report):Mode=>r.seams?"seams":r.ai?"ai":"local";
 function changed(job:JobRecord){
-  return [job.edit?.status==="succeeded"?job.edit.finishedAt:"",job.result?.mediaUpdatedAt||""].sort().at(-1)||"";
+  return [job.edit?.status==="succeeded"&&!job.edit.candidate?job.edit.finishedAt:"",job.result?.mediaUpdatedAt||""].sort().at(-1)||"";
 }
 function reportsOf(data:Saved):Reports{
   if(data.reports)return data.reports;
@@ -78,7 +78,7 @@ export async function inspect(job:JobRecord,config:AppConfig,body:Record<string,
   const start=Number(body.start??1);
   if(!Number.isInteger(start)||start<1||start>result.segments.length)throw new AppError("起始镜号错误",{status:400});
   const mode:Mode=seams?"seams":ai?"ai":"local";
-  const total=Math.min(result.segments.length-start+1,!ai&&body.all===true?Infinity:seams?6:12);
+  const total=body.single===true?1:Math.min(result.segments.length-start+1,!ai&&body.all===true?Infinity:seams?6:12);
   const run:Run={mode,start,total,done:0,stage:"scanning"};
   active.set(job.id,run);
   let prior:Saved|undefined;
@@ -89,7 +89,7 @@ export async function inspect(job:JobRecord,config:AppConfig,body:Record<string,
     const info=await probeMedia(result.videoPath);
     const rows=[];
     for(const [index,s] of result.segments.entries()){
-      if(index<start-1||((ai||body.all!==true)&&index>=start+(seams?5:11)))continue;
+      if(index<start-1||index>=start-1+total)continue;
       const file=path.resolve(dir,s.renderedFile||"");
       if(!file.startsWith(dir+path.sep))throw new AppError("分镜文件不可用",{status:400});
       const flags:string[]=[];
@@ -133,7 +133,8 @@ export async function inspect(job:JobRecord,config:AppConfig,body:Record<string,
     const combined=new Map((old?.rows||[]).map(row=>[row.index,{...row,at:row.at||old!.at,model:row.model??old!.model}]));
     for(const row of rows)combined.set(row.index,{...row,at:report.at,model:report.model});
     reports[mode]={...report,rows:[...combined.values()].sort((a,b)=>a.index-b.index)};
-    await storeQuality(job,{...report,reports});
+    const before=saved.at&&saved.at<changed(job)?saved.reports:saved.before;
+    await storeQuality(job,{...report,reports,before});
     return report;
   }catch(err){
     const error=err instanceof AppError&&err.message.startsWith("视觉")?err.message:"检查未完成，请核对源文件、网络或模型后重试";

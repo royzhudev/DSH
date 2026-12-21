@@ -209,6 +209,9 @@ test(
     const imageFile = castFiles.find((name) => name !== ".cast.json" && !name.startsWith("."));
     assert.ok(imageFile);
     await fs.rm(path.join(adminCastDir, imageFile));
+    const frozen=await request(app.url+"/api/videos/"+job.id+"/post/1/portrait/"+created.cast.id);
+    assert.equal(frozen.status,200);
+    assert.deepEqual(Buffer.from(await frozen.arrayBuffer()),await fs.readFile(heroImage));
     const missingImage = await request(`${app.url}/api/videos`, {
       method: "POST",
       headers: { "content-type": "application/json" },

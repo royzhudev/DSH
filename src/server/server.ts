@@ -1,3 +1,4 @@
+import {postAction,postPlan,shotPath} from "./post.js";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {transcribe} from "./transcribe.js";
@@ -2735,6 +2736,33 @@ async function handleRequest(
     if(!hasMenuPermission(requireContext(ctx,"转写").user,"create"))throw new AppError("需要创作权限",{status:403});
     sendJson(res,200,await transcribe(job,ctx.config,await readJsonBody(req),ctx.fetchImpl));return;
   }
+  const post=/^\/api\/videos\/([a-zA-Z0-9-]+)\/post\/(\d+)(?:\/(clip|clean|voice|portrait|take)(?:\/([a-zA-Z0-9_-]+))?)?$/.exec(pathname);
+  if(post){
+    const record=requireOwnedJob(ctx,post[1]),r=record.result,index=Number(post[2]);
+    if(!r||record.state!=="succeeded")throw new AppError("成片尚未完成",{status:409});
+    const s=r.segments[index-1];
+    if(method==="GET"&&s&&post[3]){
+      const type=post[3],key=post[4];
+      const file=type==="clip"?s.renderedFile:type==="clean"?s.cleanFile:type==="voice"?s.voiceFile:
+        type==="portrait"&&key&&Object.hasOwn(r.portraits||{},key)?r.portraits?.[key]:
+        type==="take"?r.takes?.find(t=>t.segment.index===index&&t.id===key)?.segment.renderedFile:undefined;
+      const target=await shotPath(r,file);
+      await serveFile(req,res,target,type==="voice"?"audio/mp4":contentTypeFor(target));return;
+    }
+    if(method==="POST"&&!post[3]){
+      assertSameOrigin(req);
+      if(!hasMenuPermission(requireContext(ctx,"后期制作").user,"create"))throw new AppError("需要创作权限",{status:403});
+      const body=await readJsonBody(req);
+      if(index===0&&body.action==="plan"){
+        sendJson(res,200,await postPlan(r,body.request,ctx.config,ctx.fetchImpl));return;
+      }
+      const action=postAction.safeParse(body);
+      if(!s||!action.success)throw new AppError("请核对镜号、台词和时间范围",{status:400});
+      const updated=await ctx.jobs.postShot(record,index,action.data,ctx.config,body.expectedEdit,ctx.fetchImpl);
+      sendJson(res,200,ctx.jobs.serialize(updated,true));return;
+    }
+    throw new AppError("找不到分镜素材",{status:404});
+  }
   const qc=/^\/api\/videos\/([a-zA-Z0-9-]+)\/quality$/.exec(pathname);
   if(qc){
     const job=requireOwnedJob(ctx,qc[1]!);
@@ -3100,7 +3128,7 @@ async function handleRequest(
       record.config.video.width=record.result?.video.width??record.config.video.width;
       record.config.video.height=record.result?.video.height??record.config.video.height;
     }
-    const updated = ctx.jobs.startVideoEdit(record.id, segmentIndex, prompt, shotPrompt, shot);
+    const updated = ctx.jobs.startVideoEdit(record.id, segmentIndex, prompt, shotPrompt, shot,body.candidate===true);
     res.writeHead(202, {
       ...securityHeaders(),
       "content-type": "application/json; charset=utf-8",

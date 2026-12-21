@@ -69,6 +69,13 @@ test("AIRONGCE 等非百炼渠道：按新提示词重绘单镜并保留原音�
     assert.equal(segment.shot, "近景，缓慢推镜");
     assert.equal(segment.shotPrompt, "雨夜街头，红色霓虹灯，女生撑透明伞回头");
     assert.match(segment.renderedFile ?? "", /^edits\/regen-/);
+    const before=segment.renderedFile;
+    jobs.startVideoEdit(record.id,1,"白天",undefined,undefined,true);
+    for(let i=0;i<240&&String(record.edit?.status)==="running";i++)await new Promise(r=>setTimeout(r,100));
+    assert.equal(record.edit?.status,"succeeded",record.edit?.error);
+    assert.equal(record.result!.segments[0].renderedFile,before);
+    assert.equal(record.result!.takes?.at(-1)?.segment.editPrompt,"白天");
+    assert.ok(record.result!.takes?.at(-1)?.segment.cleanFile);
     const video = await probeMedia(record.result!.videoPath);
     assert.equal(video.hasVideo, true);
     assert.equal(video.hasAudio, true);

@@ -15,6 +15,13 @@ test("剧集快照、统一配置、任务成片、裁剪和历史归档", {time
  const config=makeTestConfig(dir,{server:{port:0}});
  const fetchImpl:typeof fetch=async(url,init)=>{
     const input=JSON.parse(String(init?.body));
+    if(String(url).endsWith("/audio/speech")){
+      const file=path.join(dir,"speech.mp3");
+      const {runFfmpeg}=await import("../../src/media/ffmpeg.js");
+      await runFfmpeg(["-y","-f","lavfi","-i","sine=frequency=330:duration=0.5",file]);
+      return new Response(new Uint8Array(await fs.readFile(file)),{headers:{"content-type":"audio/mpeg"}});
+    }
+    if(input.messages?.length===2)return Response.json({choices:[{message:{content:JSON.stringify({items:[{index:1,type:"字幕",instruction:"精简文案"}]})}}]});
     if(input.messages){
       assert.equal(input.messages[0].content.length,5);
       return Response.json({choices:[{message:{content:JSON.stringify({rows:[{index:1,issue:"服装变化",fix:"恢复红色外套"}]})}}]});
@@ -118,6 +125,34 @@ test("剧集快照、统一配置、任务成片、裁剪和历史归档", {time
  assert.equal(report.rows[0].fix,"恢复红色外套");
  assert.equal((await get(base+"/quality")).reports.ai.rows[0].fix,"恢复红色外套");
  assert.equal((await get("/api/videos")).jobs.find((j:{id:string})=>j.id===job.id).quality.mode,"ai");
+ const endpoint=base+"/post/1";
+ const current=await get(base);
+ for(const resource of ["clip","voice","clean"])assert.equal((await request(app.url+endpoint+"/"+resource)).status,200);
+ const plan=await post(base+"/post/0",{action:"plan",request:"修改字幕"});
+ assert.equal((await plan.json() as any).items[0].index,1);
+ const sub=await post(endpoint,{action:"captions",expectedEdit:"",burn:true,cues:[{text:"海边重逢",startSec:0,endSec:1}]});
+ const preview=await sub.json() as any;
+ assert.equal(sub.status,200,JSON.stringify(preview.error));
+ assert.equal(preview.segments[0].renderedFile,current.segments[0].renderedFile);
+ assert.equal(preview.quality.stale,false);
+ assert.equal((await request(app.url+endpoint+"/take/"+preview.takes[0].id)).status,200);
+ assert.equal((await post(endpoint,{action:"apply",expectedEdit:"",id:preview.takes[0].id})).status,409);
+ const adopt=await post(endpoint,{action:"apply",expectedEdit:preview.edit.startedAt,id:preview.takes[0].id});
+ const applied=await adopt.json() as any;
+ assert.equal(adopt.status,200,JSON.stringify(applied.error));
+ assert.ok(applied.quality.stale);
+ assert.equal(applied.segments[0].cues[0].text,"海边重逢");
+ assert.equal(applied.segments[1].renderedFile,current.segments[1].renderedFile);
+ const recheck=await post(base+"/quality",{start:1,single:true,ai:false});
+ assert.equal((await recheck.json() as any).rows.length,1);
+ const compared=await get(base+"/quality");
+ assert.equal(compared.before.local.rows.length,2);
+ assert.equal(compared.reports.local.rows.length,1);
+ const dub=await post(endpoint,{action:"dub",expectedEdit:applied.edit.startedAt,burn:true,lines:[{text:"新台词",voice:"test",rate:1}]});
+ const dubbed=await dub.json() as any;
+ assert.equal(dub.status,200,JSON.stringify(dubbed.error));
+ const restored=await post(endpoint,{action:"apply",expectedEdit:dubbed.edit.startedAt,id:applied.takes[1].id});
+ assert.equal((await restored.json() as any).segments[0].renderedFile,current.segments[0].renderedFile);
  const board=await post("/api/storyboards",{prompt:"日落港口"});
  const image=await board.json() as any;
  assert.equal(board.status,201,JSON.stringify(image));
