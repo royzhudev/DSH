@@ -1,3 +1,4 @@
+import {runFfmpeg} from "./media/ffmpeg.js";
 import {reuseTrial,saveTrial,trialKey,type TrialPlan} from "./videogen/trial.js";
 import {generateOnce, ReconcileRequired} from "./videogen/checkpoint.js";
 import path from "node:path";
@@ -456,6 +457,17 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     const pack=options.lookId?await frozen(config.castDir,options.lookId):undefined;
     const selected=selectCastAssets(allCast,options.castIds);
     const cast=pack?[...pack.assets,...selected.filter(a=>a.kind==="prop")]:selected;
+    const portraits:Record<string,string>={};
+    const sources=path.join(jobDir,"sources");
+    await fs.mkdir(sources,{recursive:true});
+    for(const [i,actor] of cast.entries()){
+      if(!actor.imageFile)continue;
+      const src=path.resolve(config.castDir,actor.imageFile),ext=path.extname(src).toLowerCase();
+      if(!src.startsWith(path.resolve(config.castDir)+path.sep)||![".png",".jpg",".jpeg",".webp"].includes(ext))continue;
+      const rel="sources/look-"+i+ext;
+      try{await fs.copyFile(src,path.join(jobDir,rel));portraits[actor.id]=rel}
+      catch{warnings.push(actor.name+" 的定妆图未保存，后期请核对角色库")}
+    }
     const tail=options.tailId?assetPath(config.castDir,options.tailId,"tail.jpg"):undefined;
     if((pack||tail)&&!options.publicMediaUrl)throw new Error("连续性素材缺少签名地址");
     await preflightVideoJob({
@@ -994,6 +1006,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     const renderedHashes = new Map<string, number>();
     const duplicatedSegments: string[] = [];
     const lipsyncStats = { synced: 0, skipped: 0, failed: 0 };
+    const layers=new Map<number,{cleanFile:string;voiceFile?:string;burned:boolean}>();
     const segmentLipsync = new Map<number, "synced" | "unsynced" | "skipped">();
     const renderBase = videoGen ? 65 : 50;
     for (let index = 0; index < plans.length; index += 1) {
@@ -1024,7 +1037,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
         topic: normalizedTopic,
         logger,
         // 口型同步会把整帧重新生成，先不烧字幕，同步后再补，避免文字被模型重绘。
-        ...(willSync ? { burnSubtitles: false } : {}),
+        burnSubtitles:false,
         ...(useTts ? {} : { keepSourceAudio: true }),
       });
       let segmentFile = result.file;
@@ -1053,14 +1066,6 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
             );
             plan.durationSec = syncedDuration;
           }
-          segmentFile = await burnSegmentSubtitles({
-            index: index + 1,
-            file: segmentFile,
-            cues: plan.cues,
-            config,
-            logger,
-            outputDir: path.join(jobDir, "segments", `seg-${String(index + 1).padStart(2, "0")}`),
-          });
           logger.info(`分镜 ${index + 1} 口型已同步（${synced.model}）`);
         } catch (error) {
           if (!config.lipsync.fallbackToUnsynced) throw error;
@@ -1079,6 +1084,16 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
           segmentFile === result.file ? (syncable ? "unsynced" : "skipped") : "synced",
         );
       }
+      const cleanFile=path.relative(jobDir,segmentFile).split(path.sep).join("/");
+      const voiceFile="sources/audio-"+index+".m4a";
+      let savedAudio=false;
+      try{
+        await runFfmpeg(["-y","-v","error","-i",segmentFile,"-vn","-c:a","aac",path.join(jobDir,voiceFile)]);
+        savedAudio=true;
+      }catch{warnings.push("镜 "+(index+1)+" 无法单独保存音轨")}
+      segmentFile=await burnSegmentSubtitles({index:index+1,file:segmentFile,cues:plan.cues,config,logger,
+        outputDir:path.join(jobDir,"segments","seg-"+String(index+1).padStart(2,"0"))});
+      layers.set(index,{cleanFile,burned:config.subtitles.enabled&&!!plan.cues.length,...(savedAudio?{voiceFile}:{})});
       const digest = sha256((await fs.readFile(segmentFile)).toString("base64"));
       const previous = renderedHashes.get(digest);
       if (previous !== undefined) {
@@ -1152,6 +1167,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
     const finishedAt = new Date().toISOString();
     const segmentResults: SegmentResult[] = plans.map((plan) => ({
       index: plan.index + 1,
+      ...layers.get(plan.index),
       narration: plan.segment.narration,
       keywords: plan.segment.keywords,
       ...(plan.segment.scene ? { scene: plan.segment.scene } : {}),
@@ -1199,7 +1215,7 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       scriptPath,
       resultPath,
       script,
-      cast: castSummary(cast),
+      cast: castSummary(cast),portraits,
       assembly: {
         segmentCount: plans.length,
         renderedSegments: rendered.length,

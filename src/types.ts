@@ -150,6 +150,9 @@ export interface BgmInfo {
 }
 
 export interface SegmentResult {
+  cleanFile?: string;
+  voiceFile?: string;
+  burned?: boolean;
   index: number;
   narration: string;
   keywords: string[];
@@ -190,7 +193,16 @@ export interface SegmentResult {
   renderedSha256?: string;
 }
 
+export interface ShotTake {
+  id:string;
+  label:string;
+  at:string;
+  segment:SegmentResult;
+  script:ScriptSegment;
+}
 export interface PipelineResult {
+  takes?:ShotTake[];
+  portraits?:Record<string,string>;
   /** 拼接校验：分镜数、预计时长与实际成片时长。 */
   assembly?: {
     segmentCount: number;

@@ -1,4 +1,7 @@
-import {inspect} from "./quality.js";
+import {takeOf,retain,makeTake,finishLayer,shotPath,type Action} from "./post.js";
+import {renderSrt} from "../subtitles/ass.js";
+import type {ShotTake} from "../types.js";
+import {inspect,qualitySummary,checking} from "./quality.js";
 import {archiveVideo} from "./studio.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -62,6 +65,7 @@ export type VideoEditProviderFactory = (
 ) => JobVideoEditProvider;
 
 export interface VideoEditState {
+  candidate?:boolean;
   status: "running" | "succeeded" | "failed";
   segmentIndex: number;
   prompt: string;
@@ -116,6 +120,9 @@ interface PersistedJob {
 }
 
 export interface SerializedJob {
+  portraits?:string[];
+  takes?:Array<{id:string;label:string;at:string;index:number;current:boolean;note:string}>;
+  quality?:ReturnType<typeof qualitySummary>;
   id: string;
   topic: string;
   options: JobOptions;
@@ -433,6 +440,7 @@ export class JobManager {
     const version = stamps.length > 0 ? `?v=${encodeURIComponent(stamps.join("-"))}` : "";
     return {
       id: record.id,
+      quality: qualitySummary(record),
       topic: record.topic,
       options: record.options,
       state: record.state,
@@ -460,6 +468,10 @@ export class JobManager {
         : {}),
       ...(detail && record.result
         ? {
+            portraits:Object.keys(record.result.portraits||{}),
+            takes:record.result.takes?.map(t=>({id:t.id,label:t.label,at:t.at,index:t.segment.index,
+              current:record.result!.segments[t.segment.index-1]?.renderedFile===t.segment.renderedFile,
+              note:(t.label==="字幕调整"?t.segment.cues?.map(c=>c.text).join(" / ")||"无字幕":t.label==="重新配音"?t.segment.narration:t.segment.editPrompt||t.segment.narration||"").slice(0,200)})),
             script: record.result.script,
             story: record.result.story,
             cast: record.result.cast,
@@ -475,12 +487,82 @@ export class JobManager {
    * 对一个已完成任务的分镜做重绘：百炼渠道调用视频编辑模型，其他已启用渠道按新提示词
    * 重新生成这一镜；保留原音轨/字幕时间轴后重新拼接。异步执行，前端轮询任务详情。
    */
+  async postShot(record:JobRecord,index:number,action:Action,config:AppConfig,expected:unknown,send=fetch){
+    const r=record.result;
+    if(!r||record.state!=="succeeded"||checking(record.id)||record.edit?.status==="running"||expected!==(record.edit?.startedAt||""))
+      throw new AppError("正在处理或版本已变化，请刷新后重试",{status:409});
+    const priorEdit=record.edit;
+    const old=takeOf(r,index,"替换前版本");
+    const candidate=action.action!=="apply";
+    const label=action.action==="apply"?"采用分镜版本":action.action==="dub"?"配音候选":"字幕候选";
+    record.edit={status:"running",startedAt:new Date().toISOString(),segmentIndex:index,prompt:label,candidate};
+    try{
+      await this.persistSafely(record);
+      if(action.action==="apply"){
+        const take=r.takes?.find(t=>t.id===action.id&&t.segment.index===index);
+        if(!take||take.segment.renderedFile===old.segment.renderedFile)throw new AppError("请选择其他有效版本",{status:400});
+        const file=await shotPath(r,take.segment.renderedFile);
+        if(take.segment.renderedSha256&&sha256((await fsp.readFile(file)).toString("base64"))!==take.segment.renderedSha256)
+          throw new AppError("候选视频文件已改变，请重新生成",{status:409});
+        const updated=structuredClone(r);
+        retain(updated,old);
+        updated.segments[index-1]=structuredClone(take.segment);
+        updated.script.segments[index-1]=structuredClone(take.script);
+        const cues=updated.segments.flatMap(s=>(s.cues||[]).map(c=>({...c,startOffsetSec:s.startSec})));
+        const pending={...record,result:updated};
+        const paths=[r.scriptPath,r.srtPath,r.resultPath];
+        const previous=await Promise.all(paths.map(p=>fsp.readFile(p)));
+        const rollback=r.videoPath+".pre-post";
+        await fsp.copyFile(r.videoPath,rollback);
+        const bgm=path.join(this.jobDir(record),"video-nobgm.mp4");
+        if(r.bgm)await fsp.copyFile(bgm,bgm+".pre-post");
+        try{
+          updated.durationSec=await this.reconcatAfterEdit(pending,index,file);
+          updated.mediaUpdatedAt=new Date().toISOString();
+          const files=[JSON.stringify(updated.script,null,2),renderSrt(cues),JSON.stringify(updated,null,2)];
+          for(const [i,p] of paths.entries()){
+            await fsp.writeFile(p+".pending",files[i]);await fsp.rename(p+".pending",p);
+          }
+          record.result=updated;
+        }catch(err){
+          await fsp.rename(rollback,r.videoPath);
+          if(r.bgm)await fsp.rename(bgm+".pre-post",bgm);
+          await Promise.all(paths.map((p,i)=>fsp.writeFile(p,previous[i])));
+          throw err;
+        }finally{
+          await fsp.rm(rollback,{force:true}).catch(()=>{});
+          if(r.bgm)await fsp.rm(bgm+".pre-post",{force:true}).catch(()=>{});
+        }
+      }else{
+        const take=await makeTake(r,index,action,config,this.logger,send);
+        await this.saveCandidate(r,take);
+      }
+      record.edit={...record.edit,status:"succeeded",finishedAt:new Date().toISOString()};
+    }catch(e){
+      record.edit=priorEdit;
+      throw e;
+    }finally{await this.persistSafely(record)}
+    return record;
+  }
+  private async saveCandidate(result:PipelineResult,take:ShotTake){
+    const updated={...result,takes:[...(result.takes||[]),take]};
+    await fsp.writeFile(result.resultPath+".pending",JSON.stringify(updated,null,2));
+    await fsp.rename(result.resultPath+".pending",result.resultPath);
+    result.takes=updated.takes;
+  }
+  private async completeCandidate(record:JobRecord,take:ShotTake){
+    await this.saveCandidate(record.result!,take);
+    record.edit={...record.edit!,status:"succeeded",finishedAt:new Date().toISOString()};
+    await this.persistSafely(record);
+  }
+
   startVideoEdit(
     id: string,
     segmentIndex: number,
     prompt: string,
     shotPrompt?: string,
     shot?: string,
+    candidate=false,
   ): JobRecord {
     const record = this.jobs.get(id);
     if (!record) {
@@ -489,6 +571,7 @@ export class JobManager {
     if (record.state !== "succeeded" || !record.result) {
       throw new AppError("只有已生成完成的任务才能局部修改", { code: "JOB_NOT_EDITABLE", status: 409 });
     }
+    if(checking(record.id))throw new AppError("正在质检，请等待完成再修改成片",{status:409});
     if (record.edit?.status === "running") {
       throw new AppError("这个任务正在局部修改，请等当前修改完成", { code: "JOB_EDIT_RUNNING", status: 409 });
     }
@@ -517,7 +600,7 @@ export class JobManager {
     record.edit = {
       status: "running",
       segmentIndex,
-      prompt: trimmed,
+      prompt: trimmed,...(candidate?{candidate}:{}),
       ...(nextShotPrompt ? { shotPrompt: nextShotPrompt } : {}),
       ...(nextShot ? { shot: nextShot } : {}),
       startedAt: new Date().toISOString(),
@@ -543,6 +626,7 @@ export class JobManager {
     if (record.state !== "succeeded" || !record.result) {
       throw new AppError("只有已生成完成的任务才能添加背景音乐", { code: "JOB_NOT_EDITABLE", status: 409 });
     }
+    if(checking(record.id))throw new AppError("正在质检，请等待完成再修改成片",{status:409});
     if (record.edit?.status === "running") {
       throw new AppError("这个任务正在修改分镜，请等当前修改完成", { code: "JOB_EDIT_RUNNING", status: 409 });
     }
@@ -602,6 +686,7 @@ export class JobManager {
     if (record.state !== "succeeded" || !record.result) {
       throw new AppError("只有已生成完成的任务才能移除背景音乐", { code: "JOB_NOT_EDITABLE", status: 409 });
     }
+    if(checking(record.id))throw new AppError("正在质检，请等待完成再修改成片",{status:409});
     if (record.edit?.status === "running") {
       throw new AppError("这个任务正在修改分镜，请等当前修改完成", { code: "JOB_EDIT_RUNNING", status: 409 });
     }
@@ -757,11 +842,25 @@ export class JobManager {
             ? segment.cues
             : [{ startSec: 0, endSec: segment.durationSec, text: segment.narration }],
         config: record.config,
-        jobDir: editDir,
+        jobDir: editDir,burnSubtitles:false,
         topic: record.topic,
         logger: this.logger,
       });
+      const take=takeOf(result,segmentIndex,"画面重绘");
+      const next=take.segment;
+      next.editPrompt=prompt;next.source="generated";next.generated={provider:generated.provider,model:generated.model};
+      delete next.imageToVideo;
+      next.voiceFile=path.relative(jobDir,audioPath).split(path.sep).join("/");
+      if(shotPrompt)next.shotPrompt=shotPrompt;
+      if(shot)next.shot=take.script.shot=shot;
+      const cfg=structuredClone(record.config);
+      cfg.subtitles.enabled=segment.burned??cfg.subtitles.enabled;
+      await finishLayer(result,take,rendered.file,editDir,cfg,this.logger);
+      if(record.edit?.candidate){await this.completeCandidate(record,take);return}
+      const old=takeOf(result,segmentIndex,"重绘前");
+      rendered.file=await shotPath(result,next.renderedFile);
       const durationSec = await this.reconcatAfterEdit(record, segmentIndex, rendered.file);
+      retain(result,old);Object.assign(segment,next);
       segment.renderedFile = path.relative(jobDir, rendered.file).split(path.sep).join("/");
       segment.renderedSha256 = sha256((await fsp.readFile(rendered.file)).toString("base64"));
       segment.edited = true;
@@ -827,7 +926,18 @@ export class JobManager {
         logger: this.logger,
       });
 
+      const take=takeOf(result,segmentIndex,"局部修改");
+      const next=take.segment;
+      next.renderedFile=path.relative(jobDir,edited.file).split(path.sep).join("/");
+      next.renderedSha256=sha256((await fsp.readFile(edited.file)).toString("base64"));
+      next.edited=true;next.editPrompt=prompt;
+      delete next.cleanFile;delete next.voiceFile;
+      if(shotPrompt)next.shotPrompt=shotPrompt;
+      if(shot)next.shot=take.script.shot=shot;
+      if(record.edit?.candidate){await this.completeCandidate(record,take);return}
+      const old=takeOf(result,segmentIndex,"局部修改前");
       const durationSec = await this.reconcatAfterEdit(record, segmentIndex, edited.file);
+      retain(result,old);delete segment.cleanFile;delete segment.voiceFile;
 
       segment.renderedFile = path.relative(jobDir, edited.file).split(path.sep).join("/");
       segment.renderedSha256 = sha256((await fsp.readFile(edited.file)).toString("base64"));
@@ -835,7 +945,7 @@ export class JobManager {
       segment.editPrompt = prompt;
       if (shotPrompt) segment.shotPrompt = shotPrompt;
       if (shot) segment.shot = shot;
-      result.durationSec = durationSec;
+      result.durationSec = durationSec;result.mediaUpdatedAt=new Date().toISOString();
       await fsp.writeFile(path.join(jobDir, "result.json"), JSON.stringify(result, null, 2), "utf8");
       record.edit = {
         ...record.edit!,

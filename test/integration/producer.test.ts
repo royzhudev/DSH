@@ -48,7 +48,7 @@ test("批量交付转码输出三种规格并拒绝旧版本",async t=>{
 });
 
 test("自动本地质检覆盖第十三镜，人工检查仍按指定起点分段",async t=>{
- const {inspect}=await import("../../src/server/quality.js");
+ const {inspect,qualitySummary,readQuality}=await import("../../src/server/quality.js");
  const dir=await makeTempDir();
  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const videoPath=path.join(dir,"test.mp4");
@@ -57,8 +57,10 @@ test("自动本地质检覆盖第十三镜，人工检查仍按指定起点分�
  const config=makeTestConfig(dir,{});
  const full=await inspect(job,config,{ai:false,all:true});
  assert.equal(full.rows.length,13);
+ assert.equal(qualitySummary(job)?.checked,13);
  const last=await inspect(job,config,{start:13});
  assert.deepEqual(last.rows.map(r=>r.index),[13]);
+ assert.equal((await readQuality(job)).reports.local?.rows.length,13);
 });
 
 test("导演仅向个人 ONE 发送限定的上下文，拒绝超限记忆和离线调用",async t=>{
@@ -85,7 +87,7 @@ test("导演仅向个人 ONE 发送限定的上下文，拒绝超限记忆和离
 });
 
 test("AI 连戏检查每次至多六镜，首尾双帧与返修镜号对应",async t=>{
- const {inspect}=await import("../../src/server/quality.js");
+ const {inspect,qualitySummary,readQuality}=await import("../../src/server/quality.js");
  const dir=await makeTempDir();
  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
  const videoPath=path.join(dir,"seam.mp4");
@@ -95,6 +97,9 @@ test("AI 连戏检查每次至多六镜，首尾双帧与返修镜号对应",asy
  const config=makeTestConfig(dir,{script:{apiKey:"mock",baseUrl:AIRONGCE_SCRIPT_BASE_URL}});
  const result=await inspect(job,config,{ai:true,seams:true,start:2},async(url,opts)=>{
    assert.equal(url,AIRONGCE_SCRIPT_BASE_URL+"/chat/completions");
+   assert.equal(qualitySummary(job)?.run?.stage,"model");
+   assert.equal(qualitySummary(job)?.run?.done,6);
+   await assert.rejects(inspect(job,config,{}));
    const content=JSON.parse(String(opts?.body)).messages[0].content;
    assert.equal(content.filter((r:{type:string})=>r.type==="image_url").length,12);
    assert.match(content[0].text,/结尾/);
@@ -102,4 +107,16 @@ test("AI 连戏检查每次至多六镜，首尾双帧与返修镜号对应",asy
  });
  assert.deepEqual(result.rows.map(r=>r.index),[2,3,4,5,6,7]);
  assert.equal(result.rows[1].fix,"保留白色外套");
+ await inspect(job,config,{start:8});
+ const local=(await readQuality(job)).reports.local!;
+ const flagged=new Set([...result.rows,...local.rows].filter(r=>r.flags.length||r.issue).map(r=>r.index));
+ assert.ok(flagged.has(3));
+ assert.equal(qualitySummary(job)?.issues,flagged.size);
+ await assert.rejects(inspect(job,config,{ai:true,start:8},async()=>new Response("",{status:503})));
+ const report=await readQuality(job);
+ assert.equal(report.quality?.run?.stage,"failed");
+ assert.equal(report.reports.seams?.rows[1]?.fix,"保留白色外套");
+ assert.equal(report.reports.local?.rows.length,1);
+ job.result!.mediaUpdatedAt=new Date(Date.now()+1000).toISOString();
+ assert.equal(qualitySummary(job)?.stale,true);
 });
