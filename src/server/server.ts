@@ -3159,7 +3159,7 @@ async function handleRequest(
       record.config.video.width=record.result?.video.width??record.config.video.width;
       record.config.video.height=record.result?.video.height??record.config.video.height;
     }
-    const updated = ctx.jobs.startVideoEdit(record.id, segmentIndex, prompt, shotPrompt, shot,body.candidate===true);
+    const updated = ctx.jobs.startVideoEdit(record.id, segmentIndex, prompt, shotPrompt, shot,body.candidate===true,body.replayShot===true);
     res.writeHead(202, {
       ...securityHeaders(),
       "content-type": "application/json; charset=utf-8",

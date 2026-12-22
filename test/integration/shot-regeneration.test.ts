@@ -18,6 +18,7 @@ test("AIRONGCE 等非百炼渠道：按新提示词重绘单镜并保留原音�
   await generateTestClip(generatedClip, { durationSec: 1.5, size: "360x640" });
   const images:(string|undefined)[]=[];
   const requests: string[] = [];
+  const models:string[]=[];
   const provider: VideoGenProvider = {
     name: "fake",
     model: "fake-model",
@@ -29,7 +30,7 @@ test("AIRONGCE 等非百炼渠道：按新提示词重绘单镜并保留原音�
   };
   const jobs = new JobManager(config, silentLogger, undefined, undefined, {
     skipRestore: true,
-    videoGenFactory: () => provider,
+    videoGenFactory: cfg => {models.push(cfg.videoGen.model);return provider},
   });
   try {
     const record = jobs.create("test-user", config, "重绘测试", {
@@ -72,10 +73,19 @@ test("AIRONGCE 等非百炼渠道：按新提示词重绘单镜并保留原音�
     assert.equal(segment.shotPrompt, "雨夜街头，红色霓虹灯，女生撑透明伞回头");
     assert.match(segment.renderedFile ?? "", /^edits\/regen-/);
     const before=segment.renderedFile;
-    jobs.startVideoEdit(record.id,1,"白天",undefined,undefined,true);
+    record.config.videoGen.model="other";
+    const longPrompt="雨夜街头".repeat(401)+"保留透明伞";
+    jobs.startVideoEdit(record.id,1,"白天",longPrompt,undefined,true,true);
     for(let i=0;i<240&&String(record.edit?.status)==="running";i++)await new Promise(r=>setTimeout(r,100));
     assert.equal(record.edit?.status,"succeeded",record.edit?.error);
     assert.equal(record.result!.segments[0].renderedFile,before);
+    assert.equal(models[1],"seedance2.0-mini");
+    assert.equal(record.config.videoGen.model,"other");
+    assert.ok(requests[1]?.includes(longPrompt));
+    assert.match(requests[1]!,/白天/);
+    assert.match(requests[1]!,/近景，缓慢推镜/);
+    assert.match(record.result!.takes?.at(-1)?.segment.shotPrompt??"",/白天/);
+    record.config.videoGen.model="seedance2.0-mini";
     assert.equal(record.result!.takes?.at(-1)?.segment.editPrompt,"白天");
     assert.ok(record.result!.takes?.at(-1)?.segment.cleanFile);
     // 模拟没有定妆快照的旧成片，返修后再删除库图，验证候选仍使用快照。

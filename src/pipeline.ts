@@ -1280,7 +1280,13 @@ export async function runPipeline(options: RunPipelineOptions): Promise<Pipeline
       ...(plan.shotPrompt ? { shotPrompt: plan.shotPrompt } : {}),
       ...(plan.cues.length > 0 ? { cues: plan.cues } : {}),
       generated: plan.generated
-        ? { provider: plan.generated.provider, model: plan.generated.model }
+        ? { provider: plan.generated.provider, model: plan.generated.model,
+            settings: {
+              channel: config.videoGen.channel, model: config.videoGen.model,
+              resolution: config.videoGen.resolution, ratio: config.videoGen.ratio,
+              durationSec: Math.min(10, Math.max(config.videoGen.clipDurationSec, Math.ceil(plan.durationSec))),
+              generateAudio: !useTts && !plan.segment.motionOnly,
+            } }
         : undefined,
     }));
 
