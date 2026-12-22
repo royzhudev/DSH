@@ -178,6 +178,11 @@ export interface SegmentResult {
   /** AI 画面是否使用了角色/道具参考图（图生视频）。 */
   imageToVideo?: boolean;
   generated?: {
+    /** Only replayable settings. Credentials and endpoints always come from the current workspace. */
+    settings?: Pick<VideoGenSettings, "channel" | "model" | "resolution" | "ratio"> & {
+      durationSec: number;
+      generateAudio?: boolean;
+    };
     provider: string;
     model: string;
   };

@@ -31,7 +31,7 @@ import { createJobId, runPipeline } from "../pipeline.js";
 import { AUTO_SEGMENTS_MAX } from "../script/auto.js";
 import { AppError, toErrorMessage } from "../errors.js";
 import {relayFrame} from "../creation/relay.js";
-import { supportsLocalBoard, isAiVideoEnabled, SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../config.js";
+import { AIRONGCE_VIDEO_MODEL_OPTIONS, supportsLocalBoard, isAiVideoEnabled, SETTINGS_VIDEO_GEN_CHANNEL_OPTIONS, isVideoEditSupported } from "../config.js";
 import { isVideoStyleId } from "../video-style.js";
 import { STORY_MAX_LENGTH } from "../preflight.js";
 import { concatSegments } from "../render/concat.js";
@@ -631,6 +631,7 @@ export class JobManager {
     shotPrompt?: string,
     shot?: string,
     candidate=false,
+    replayShot=false,
   ): JobRecord {
     const record = this.jobs.get(id);
     if (!record) {
@@ -663,8 +664,15 @@ export class JobManager {
         { code: "JOB_EDIT_UNSUPPORTED", status: 409 },
       );
     }
-    const nextShotPrompt = shotPrompt?.trim().slice(0, 1500);
-    const nextShot = shot?.trim().slice(0, 300);
+    const saved = segment.generated?.settings;
+    if (replayShot && saved && saved.channel !== record.config.videoGen.channel) {
+      throw new AppError("原视频渠道已变更，请切回原渠道后再生成", {status:409});
+    }
+    const nextShotPrompt = replayShot ? shotPrompt?.trim() || segment.shotPrompt : shotPrompt?.trim().slice(0, 1500);
+    const nextShot = replayShot ? shot?.trim() || segment.shot : shot?.trim().slice(0, 300);
+    if (replayShot && ((nextShotPrompt?.length ?? 0)>16000 || (nextShot?.length ?? 0)>1000)) {
+      throw new AppError("请将画面提示词缩短至 16000 字以内，运镜缩短至 1000 字以内", {status:400});
+    }
     record.edit = {
       status: "running",
       segmentIndex,
@@ -677,7 +685,7 @@ export class JobManager {
     if (canUseVideoEdit) {
       void this.runVideoEdit(record, segmentIndex, trimmed, nextShotPrompt, nextShot);
     } else {
-      void this.runShotRegeneration(record, segmentIndex, trimmed, nextShotPrompt, nextShot);
+      void this.runShotRegeneration(record, segmentIndex, trimmed, nextShotPrompt, nextShot, replayShot);
     }
     return record;
   }
@@ -843,6 +851,7 @@ export class JobManager {
     prompt: string,
     shotPrompt?: string,
     shot?: string,
+    replayShot=false,
   ): Promise<void> {
     try {
       const result = record.result!;
@@ -850,9 +859,22 @@ export class JobManager {
       const jobDir = this.jobDir(record);
       const editDir = path.join(jobDir, "edits", `regen-${String(segmentIndex).padStart(2, "0")}-${Date.now()}`);
       await fsp.mkdir(editDir, { recursive: true });
+      const saved = replayShot ? segment.generated?.settings : undefined;
+      const v = {...record.config.videoGen};
+      if (saved) {
+        v.model=saved.model;
+        v.ratio=saved.ratio;
+        v.resolution=saved.resolution;
+      } else if (replayShot && segment.generated?.model && v.channel==="airongce-seedance"
+        && AIRONGCE_VIDEO_MODEL_OPTIONS.some(option=>option.id===segment.generated?.model)) {
+        const option=AIRONGCE_VIDEO_MODEL_OPTIONS.find(item=>item.id===segment.generated?.model)!;
+        v.model=option.id;
+        if (!option.resolutions?.includes(v.resolution)) v.resolution=option.defaultResolution ?? "";
+      }
+      const generationConfig={...record.config,videoGen:v};
       const provider =
-        this.options.videoGenFactory?.(record.config, this.logger) ??
-        createVideoGenProvider(record.config, this.logger);
+        this.options.videoGenFactory?.(generationConfig, this.logger) ??
+        createVideoGenProvider(generationConfig, this.logger);
       if (!provider) {
         throw new AppError("当前 AI 画面渠道未启用，无法重绘分镜", {
           code: "JOB_EDIT_UNSUPPORTED",
@@ -870,13 +892,19 @@ export class JobManager {
         this.logger.warn(`提取分镜 ${segmentIndex} 原音轨失败，改用静音：${toErrorMessage(error)}`);
         await generateSilentAudio(audioPath, segment.durationSec);
       }
-      const clipSec = Math.min(
+      const clipSec = saved?.durationSec ?? Math.min(
         10,
         Math.max(record.config.videoGen.clipDurationSec, Math.ceil(segment.durationSec)),
       );
       this.logger.info(`开始重绘任务 ${record.id} 分镜 ${segmentIndex}（${clipSec}s）`);
       let generationPrompt = prompt;
-      if (shotPrompt?.trim()) {
+      if (replayShot) {
+        generationPrompt = [
+          shotPrompt || segment.scene || segment.narration,
+          shot && !shotPrompt?.includes("景别与运镜：" + shot) ? "景别与运镜：" + shot : "",
+          prompt==="按原参数重新生成" ? "" : "本次修改（优先执行，不朗读，未提及的内容保持一致）：" + prompt,
+        ].filter(Boolean).join("\n");
+      } else if (shotPrompt?.trim()) {
         const extra = prompt
           .replace(shotPrompt, "")
           .replace(/景别与运镜：.*/g, "")
@@ -886,9 +914,10 @@ export class JobManager {
           .filter(Boolean)
           .join("\n");
       }
+      const replayPrompt = generationPrompt;
       const scriptSegment = result.script.segments[segmentIndex - 1];
       if (!scriptSegment) throw new AppError("找不到分镜脚本", { code: "JOB_SEGMENT_NOT_FOUND" });
-      const v=record.config.videoGen;
+
       const base=v.publicBaseUrl?.trim()||record.publicBaseUrl;
       const {refs,descriptions,board}=await shotActors(result,segmentIndex,record.config.castDir,
         file=>base?.startsWith("https://") ? this.publicMedia?.url(base,file) : undefined);
@@ -919,7 +948,7 @@ export class JobManager {
       const neighbors=[result.script.segments[segmentIndex-2],result.script.segments[segmentIndex]]
         .map((s,i)=>s?(i?"下一镜":"上一镜")+"（只作连续性参照，不重演）："+[s.scene,s.shot,s.seam?.actors,s.seam?.space].filter(Boolean).join("，").slice(0,320):"");
       generationPrompt=[generationPrompt,...neighbors,generationPrompt.includes("连戏要求：")?"":direction(scriptSegment),referenceNote,instruction,...descriptions].filter(Boolean).join("\n");
-      const generated=await provider.generate({prompt:generationPrompt,durationSec:clipSec,...input,...board},editDir);
+      const generated=await provider.generate({prompt:generationPrompt,durationSec:clipSec,generateAudio:saved?.generateAudio,...input,...board},editDir);
       const rendered = await renderSegment({
         index: segmentIndex,
         nextSeam:result.script.segments[segmentIndex]?.seam,
@@ -948,10 +977,13 @@ export class JobManager {
       });
       const take=takeOf(result,segmentIndex,"画面重绘");
       const next=take.segment;
-      next.editPrompt=prompt;next.source="generated";next.generated={provider:generated.provider,model:generated.model};
+      next.editPrompt=prompt;next.source="generated";next.generated={provider:generated.provider,model:generated.model,
+        settings:{channel:v.channel,model:v.model,ratio:v.ratio,resolution:v.resolution,
+          durationSec:clipSec,generateAudio:saved?.generateAudio}};
       next.imageToVideo=refs.length>0 || !!board || !!localRelay;
       next.voiceFile=path.relative(jobDir,audioPath).split(path.sep).join("/");
-      if(shotPrompt)next.shotPrompt=shotPrompt;
+      if(replayShot)next.shotPrompt=replayPrompt;
+      else if(shotPrompt)next.shotPrompt=shotPrompt;
       if(shot)next.shot=take.script.shot=shot;
       const cfg=structuredClone(record.config);
       cfg.subtitles.enabled=segment.burned??cfg.subtitles.enabled;
@@ -966,9 +998,7 @@ export class JobManager {
       segment.edited = true;
       segment.editPrompt = prompt;
       segment.source = "generated";
-      segment.generated = { provider: generated.provider, model: generated.model };
 
-      if (shotPrompt) segment.shotPrompt = shotPrompt;
       if (shot) {
         segment.shot = shot;
         scriptSegment.shot = shot;

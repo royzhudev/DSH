@@ -2465,7 +2465,8 @@ function scriptSectionHtml(job) {
                 <div class="material-meta">${formatDuration(segment.durationSec)}</div>
                 ${
                   job.state === "succeeded" && segment.renderedFile
-                    ? `<button class="btn btn-ghost btn-sm segment-edit-btn mt-8" type="button" data-seg="${esc(segment.index)}" ${job.edit?.status === "running" ? "disabled" : ""}>${icon("wand", 14)} 编辑分镜</button>`
+                    ? `<button class="btn btn-ghost btn-sm segment-edit-btn mt-8" type="button" data-seg="${esc(segment.index)}" ${job.edit?.status === "running" ? "disabled" : ""}>${icon("wand", 14)} 编辑分镜</button>
+                    <button class="btn btn-sm segment-edit-btn mt-8" type="button" data-replay data-seg="${esc(segment.index)}" ${job.edit?.status==="running"||!state.permissions.includes("create")?"disabled":""}>重新生成本镜</button>`
                     : ""
                 }
               </div>
@@ -2765,7 +2766,7 @@ function renderJobView() {
   document.querySelectorAll(".cast20 img").forEach(img=>img.onerror=()=>img.hidden=true);
   document.querySelectorAll(".segment-edit-btn").forEach((button) => {
     button.addEventListener("click", () => {
-      openSegmentEdit(job, Number(button.dataset.seg));
+      openSegmentEdit(job, Number(button.dataset.seg),button.hasAttribute("data-replay")?"画面":"剧情");
     });
   });
   document.getElementById("bgm-volume")?.addEventListener("input", (event) => {
@@ -2820,6 +2821,9 @@ function openSegmentEdit(job,index,tab="剧情",instruction=""){
   const takes=(job.takes||[]).filter(t=>t.index===index&&!t.current).reverse();
   const can=state.permissions.includes("create")&&job.edit?.status!=="running";
   const msg=d.querySelector("#segment-edit-error"),notice=t=>msg.textContent=t;
+  const saved=s.generated?.settings;
+  const originalPrompt=s.shotPrompt||[s.scene||script.scene,s.shot||script.shot,s.narration].filter(Boolean).join("，");
+  const originalShot=s.shot||script.shot||"";
   const tabs=["剧情","画面","对白","字幕","版本","AI 导演"];
   const cast=postCastCards(job,s,script);
   const planKey="director20:"+state.user?.id+":"+job.id;
@@ -2841,7 +2845,7 @@ function openSegmentEdit(job,index,tab="剧情",instruction=""){
     <h4>本镜人物与道具</h4>${cast}
     <details><summary>全片角色与道具</summary>${postCastCards(job,{index,cast:job.cast||[]},{})}</details>
     </section>
-    <section class="edit20"><nav>${tabs.map(t=>`<button type="button" class="btn btn-sm" data-tab20="${t}">${t}${t==="版本"?" "+takes.length:""}</button>`).join("")}</nav>
+    <section class="edit20"><nav>${tabs.map(t=>`<button type="button" class="btn btn-sm" data-tab20="${t}">${t==="画面"?"重新生成":t}${t==="版本"?" "+takes.length:""}</button>`).join("")}</nav>
     <input type="hidden" id="segment-edit-index" value="${index}">
     <div data-pane20="剧情">
       <h4>本镜剧本</h4><p>${esc(s.scene||script.scene||"未记录场景")}</p><p>${esc(s.shot||script.shot||"未记录运镜")}</p>
@@ -2850,12 +2854,17 @@ function openSegmentEdit(job,index,tab="剧情",instruction=""){
       <details><summary>原始故事与全片脚本</summary><p>${esc(job.story||job.script?.summary||"未保存故事大纲")}</p>${rows.map((r,i)=>`<p>镜 ${i+1} · ${esc(r.narration||r.shot||"")}</p>`).join("")}</details>
       <h4>镜头源文件</h4><div class="desk-row"><a download href="${attr(url(index))}">当前镜头</a>${s.cleanFile?`<a download href="${base}${index}/clean">无烧录字幕版</a>`:""}${s.voiceFile?`<a download href="${base}${index}/voice">原音轨</a>`:""}</div></div>
     <div data-pane20="画面">
-      <label>画面提示词<textarea class="textarea" id="segment-edit-shot-prompt" rows="6" maxlength="1500">${esc(s.shotPrompt||[s.scene,s.shot].filter(Boolean).join("，"))}</textarea></label>
-      <label>景别与运镜<input class="input" id="segment-edit-shot" maxlength="300" value="${attr(s.shot||"")}"></label>
-      <label>要修改什么？<textarea class="textarea" id="segment-edit-prompt" maxlength="1000" rows="4" placeholder="保留人物和服装，改成黄昏">${esc(instruction)}</textarea></label>
+      <h4>重新生成镜 ${index} · 保留原片</h4>
+      <p>${esc(saved?.model||s.generated?.model||"当前视频模型")} · 成片 ${time(s.durationSec)} · 保留原声与字幕</p>
+      <small>${saved?esc([saved.ratio||"默认比例",saved.resolution||"默认分辨率","请求 "+saved.durationSec+" 秒"].join(" · ")):"未保存完整生成参数，将沿用已有信息，缺失项使用当前设置。"}</small>
+      <label>告诉 AI 这次想优化哪里<textarea class="textarea" id="segment-edit-prompt" maxlength="1000" rows="4" placeholder="例如，女主先停顿半秒再回头，镜头推近一点，保持服装和背景不变。留空可按原参数重试。">${esc(instruction)}</textarea></label>
+      <details><summary>查看或调整原提示词与运镜</summary>
+      <label>画面提示词<textarea class="textarea" id="segment-edit-shot-prompt" rows="6" maxlength="16000">${esc(originalPrompt)}</textarea></label>
+      <label>景别与运镜<input class="input" id="segment-edit-shot" maxlength="1000" value="${attr(originalShot)}"></label>
+      <button type="button" class="btn btn-sm" data-restore20>恢复本镜参数</button></details>
       <div class="desk-row"><button class="btn btn-sm" type="button" data-context20="actors">加入人物设定</button><button class="btn btn-sm" type="button" data-context20="continuity">加入前后镜约束</button></div>
       <small>重绘自动沿用本镜绑定的角色图，缺图时停止提交。Mini 本地多人模式使用拼合首帧，请核对片头和人物相似度。重绘保留原音轨。生成候选后可对比，再选择是否合成。</small>
-      <button class="btn btn-primary" id="save-segment-edit" type="submit" ${can?"":"disabled"}>生成画面候选 · ONE</button></div>
+      <button class="btn btn-primary" id="save-segment-edit" type="submit" ${can?"":"disabled"}>重新生成本镜 · 预览候选</button></div>
     <div data-pane20="对白">
       ${s.voiceFile?`<audio controls preload="none" src="${base}${index}/voice"></audio>`:""}
       <p>调整台词、音色与语速。缺少原音色时按出场顺序预填，请核对。生成整镜新配音并重排字幕，会替换本镜所有原声，包括同期环境音。保持原时长，不自动重做口型。</p>
@@ -2912,6 +2921,11 @@ function openSegmentEdit(job,index,tab="剧情",instruction=""){
     const b=e.target.closest("button");if(!b||b.disabled)return;
     const v=b.dataset;
     if(v.tab20)return show(v.tab20);
+    if("restore20" in v){
+      q("#segment-edit-shot-prompt").value=originalPrompt;
+      q("#segment-edit-shot").value=originalShot;
+      return;
+    }
     if(v.say20!==undefined){
       stop();main.muted=false;main.loop=false;
       const number=Number(v.say20),begin=dialogue.slice(0,number).reduce((a,l)=>a+Number(l.durationSec||0),0);
@@ -2920,7 +2934,7 @@ function openSegmentEdit(job,index,tab="剧情",instruction=""){
       try{await main.play()}catch{notice("请点击播放器试听")}
       return;
     }
-    if(v.shot20)return openSegmentEdit(job,Number(v.shot20));
+    if(v.shot20)return openSegmentEdit(job,Number(v.shot20),q('[data-pane20="画面"]').hidden?"剧情":"画面");
     if(v.frame20){
       if(Number(v.frame20)!==index)return openSegmentEdit(job,Number(v.frame20));
       main.pause();main.currentTime=Number(v.at);return;
@@ -3029,14 +3043,7 @@ async function submitSegmentEdit(job) {
     }
     return;
   }
-  const prompt = [
-    extra,
-    shotPrompt ? `画面提示词：${shotPrompt}` : "",
-    shot ? `景别与运镜：${shot}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n")
-    .slice(0, 2000);
+  const prompt = extra || "按原参数重新生成";
   if(!confirm("使用个人 ONE 生成镜 "+index+" 的画面候选，可能计费。主片保留，选定版本后再合成。继续？"))return;
   dialog.dataset.busy="1";dialog.querySelector("form").inert=true;
   const button = document.getElementById("save-segment-edit");
@@ -3048,7 +3055,7 @@ async function submitSegmentEdit(job) {
     const updated = await api(`/api/videos/${job.id}/edit`, {
       method: "POST",
       body: {
-        candidate:true,expectedEdit:job.edit?.startedAt||"",segmentIndex: index,
+        candidate:true,replayShot:true,expectedEdit:job.edit?.startedAt||"",segmentIndex: index,
         prompt,
         ...(shotPrompt ? { shotPrompt } : {}),
         ...(shot ? { shot } : {}),
@@ -3068,7 +3075,7 @@ async function submitSegmentEdit(job) {
     delete dialog.dataset.busy;dialog.querySelector("form").inert=false;
     if (button) {
       button.disabled = false;
-      button.innerHTML = `${icon("wand", 15)} 生成画面候选 · ONE`;
+      button.innerHTML = `${icon("wand", 15)} 重新生成本镜 · 预览候选`;
     }
   }
 }
